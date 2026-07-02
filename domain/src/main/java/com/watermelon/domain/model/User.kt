@@ -17,5 +17,6 @@ data class User(
     val displayName: String? = null,
     val avatarUrl: String?,
     val plan: SubscriptionPlan = SubscriptionPlan.FREE,
+    val planExpiresAt: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 ) : Parcelable

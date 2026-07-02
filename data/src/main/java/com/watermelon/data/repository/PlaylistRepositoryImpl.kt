@@ -5,6 +5,7 @@ import com.watermelon.data.BuildConfig
 import com.watermelon.data.local.dao.PlaylistCacheDao
 import com.watermelon.data.local.entity.CachedPlaylistEntity
 import com.watermelon.data.local.entity.CachedPlaylistSongEntity
+import com.watermelon.data.remote.supabase.model.FollowingFeedRow
 import com.watermelon.data.remote.supabase.model.PlaylistRow
 import com.watermelon.data.remote.supabase.model.PlaylistSongRow
 import com.watermelon.domain.model.CommunityPlaylist
@@ -81,39 +82,83 @@ class PlaylistRepositoryImpl @Inject constructor(
     ): Result<Playlist> = withContext(Dispatchers.IO) {
         runCatching {
             val userId = getUserId() ?: throw IllegalStateException("Not authenticated. Please sign in to create playlists.")
-            val newRow = PlaylistRow(
-                id = java.util.UUID.randomUUID().toString(),
-                user_id = userId,
-                name = name,
-                description = description,
-                cover_url = coverUrl,
-                share_code = generateShareCode()
+            val newId = java.util.UUID.randomUUID().toString()
+            val newShareCode = generateShareCode()
+            // Only send columns that definitely exist in the playlists table
+            val payload = mapOf(
+                "id" to newId,
+                "user_id" to userId,
+                "name" to name,
+                "description" to description,
+                "cover_url" to coverUrl,
+                "share_code" to newShareCode
             )
-            client.postgrest.from("playlists").insert(newRow)
+            client.postgrest.from("playlists").insert(payload)
             refreshPlaylists()
-            _playlists.value.firstOrNull { it.id == newRow.id } ?: newRow.toDomain(emptyList())
+            _playlists.value.firstOrNull { it.id == newId }
+                ?: Playlist(
+                    id = newId,
+                    name = name,
+                    description = description,
+                    coverUrl = coverUrl,
+                    ownerId = userId,
+                    songs = emptyList(),
+                    createdAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis(),
+                    shareCode = newShareCode,
+                    isPublic = false
+                )
         }.onFailure { Timber.e(it, "createPlaylist failed for user=${getUserId()}") }
     }
 
     override suspend fun addSongToPlaylist(playlistId: String, song: Song): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val playlist = _playlists.value.firstOrNull { it.id == playlistId }
-                    ?: throw IllegalStateException("Playlist not found")
-                if (playlist.songs.any { it.songId == song.id }) {
-                    throw IllegalStateException("Song already in playlist")
+                // Get position from remote count (don't depend on local cache)
+                val existingCount = runCatching {
+                    client.postgrest.from("playlist_songs")
+                        .select { filter { eq("playlist_id", playlistId) } }
+                        .decodeList<PlaylistSongRow>()
+                        .size
+                }.getOrDefault(0)
+
+                // Check for duplicate via remote (more reliable than local cache check)
+                val isDuplicate = runCatching {
+                    client.postgrest.from("playlist_songs")
+                        .select {
+                            filter {
+                                eq("playlist_id", playlistId)
+                                eq("song_id", song.id)
+                            }
+                        }
+                        .decodeList<PlaylistSongRow>()
+                        .isNotEmpty()
+                }.getOrDefault(false)
+
+                if (isDuplicate) {
+                    return@withContext Result.success(Unit) // Silently succeed since it's already there
                 }
-                val position = playlist.songs.size
+
                 val row = PlaylistSongRow(
+                    id = java.util.UUID.randomUUID().toString(),
                     playlist_id = playlistId,
                     song_id = song.id,
                     title = song.title,
                     artist = song.artistName,
                     cover_url = song.coverUrl,
                     audio_url = song.audioUrl,
-                    position = position
+                    position = existingCount
                 )
-                client.postgrest.from("playlist_songs").insert(row)
+                runCatching {
+                    client.postgrest.from("playlist_songs").insert(row)
+                }.onFailure { e ->
+                    val msg = e.message ?: ""
+                    if (msg.contains("duplicate key") || msg.contains("unique constraint")) {
+                        Timber.w("Song already in playlist (duplicate insert swallowed)")
+                    } else {
+                        throw e
+                    }
+                }
                 refreshPlaylists()
             }
         }
@@ -218,7 +263,10 @@ class PlaylistRepositoryImpl @Inject constructor(
     private suspend fun fetchRemotePlaylists(): List<Playlist> {
         val userId = getUserId() ?: return emptyList()
         val rows = client.postgrest.from("playlists")
-            .select { filter { eq("user_id", userId) } }
+            .select {
+                filter { eq("user_id", userId) }
+                order("created_at", Order.DESCENDING)
+            }
             .decodeList<PlaylistRow>()
         return rows.map { row ->
             val songs = client.postgrest.from("playlist_songs")
@@ -330,13 +378,25 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun getCommunityPlaylists(): Result<List<CommunityPlaylist>> = withContext(Dispatchers.IO) {
         runCatching {
-            val rows = client.postgrest.from("playlists")
+            // Use the following_feed view which includes creator info and is pre-joined
+            val rows = client.postgrest.from("following_feed")
+                .select {
+                    order("play_count", Order.DESCENDING)
+                    limit(30)
+                }
+                .decodeList<FollowingFeedRow>()
+            rows.map { it.toCommunityPlaylist() }
+        }.recoverCatching {
+            // Fallback to playlists table if following_feed view fails
+            Timber.w(it, "following_feed query failed, falling back to playlists table")
+            client.postgrest.from("playlists")
                 .select {
                     filter { eq("is_public", true) }
                     order("like_count", Order.DESCENDING)
+                    limit(30)
                 }
                 .decodeList<PlaylistRow>()
-            rows.map { it.toCommunityPlaylist() }
+                .map { it.toCommunityPlaylist() }
         }.onFailure { Timber.e(it, "getCommunityPlaylists failed") }
     }
 
@@ -694,6 +754,21 @@ class PlaylistRepositoryImpl @Inject constructor(
         likeCount = like_count,
         songCount = 0,
         isPublic = is_public,
+        createdAt = kotlin.runCatching { java.time.Instant.parse(created_at ?: "").toEpochMilli() }.getOrDefault(System.currentTimeMillis()),
+        updatedAt = kotlin.runCatching { java.time.Instant.parse(updated_at ?: "").toEpochMilli() }.getOrDefault(System.currentTimeMillis())
+    )
+
+    private fun FollowingFeedRow.toCommunityPlaylist(): CommunityPlaylist = CommunityPlaylist(
+        id = id,
+        name = title,
+        description = description,
+        coverUrl = image_url,
+        ownerId = creator_id,
+        creatorDisplayName = creator_display_name ?: creator_username ?: "",
+        tags = tags,
+        likeCount = like_count.toLong(),
+        songCount = song_count,
+        isPublic = true,
         createdAt = kotlin.runCatching { java.time.Instant.parse(created_at ?: "").toEpochMilli() }.getOrDefault(System.currentTimeMillis()),
         updatedAt = kotlin.runCatching { java.time.Instant.parse(updated_at ?: "").toEpochMilli() }.getOrDefault(System.currentTimeMillis())
     )

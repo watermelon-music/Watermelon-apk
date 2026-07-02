@@ -15,11 +15,13 @@ interface AuthRepository {
     suspend fun updateAvatar(url: String): Result<Unit>
     suspend fun deleteAccount(): Result<Unit>
     suspend fun refreshUser(): User?
+    suspend fun updateUserPlan(plan: String): Result<Unit>
     fun isAuthenticated(): Flow<Boolean>
     fun getCurrentUser(): Flow<User?>
     suspend fun getCurrentUserId(): String?
     suspend fun getCurrentUserEmail(): String?
     suspend fun getCurrentAccessToken(): String?
-    suspend fun fetchLatestActiveBroadcast(): com.watermelon.domain.model.Broadcast?
+    suspend fun fetchLatestActiveBroadcasts(limit: Int = 6): List<com.watermelon.domain.model.Broadcast>
     suspend fun checkRemoteConfig(): com.watermelon.domain.model.RemoteConfig?
+    fun getGoogleAvatarUrlSync(): String?
 }

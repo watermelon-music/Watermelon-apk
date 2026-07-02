@@ -34,7 +34,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import android.Manifest
 import android.app.Activity
@@ -62,6 +67,7 @@ import com.watermelon.core.designsystem.theme.WatermelonRedDark
 fun PlayerScreen(
     onBackClick: () -> Unit,
     onQueueClick: () -> Unit = {},
+    onCreatePlaylist: () -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -241,110 +247,145 @@ fun PlayerScreen(
                 .padding(padding),
             contentAlignment = Alignment.TopCenter
         ) {
-        Column(
-            modifier = Modifier
-                .fillMaxHeight()
-                .then(
-                    if (maxWidth == androidx.compose.ui.unit.Dp.Unspecified)
-                        Modifier.fillMaxWidth()
-                    else
-                        Modifier.widthIn(max = maxWidth).fillMaxWidth()
-                )
-                .padding(horizontal = adaptiveHorizontalPadding()),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(modifier = Modifier.height(if (landscape) 8.dp else 16.dp))
+            // 1. Blurred background artwork (Apple Music style)
+            AsyncImage(
+                model = state.artworkUrl.takeIf { it.isNotBlank() }
+                    ?: com.watermelon.core.designsystem.R.drawable.app_logo,
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(80.dp)
+                    .alpha(0.22f),
+                contentScale = ContentScale.Crop
+            )
 
-            // Animated artwork with shadow/glow
+            // 2. Dark gradient overlay to ensure contrast
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(artFraction)
-                    .aspectRatio(1f),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.4f),
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
+                                MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+            )
+
+            // 3. Scrollable content so it never overflows
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Glow behind artwork when playing
-                if (isPlaying) {
-                    Box(
+                Spacer(modifier = Modifier.height(if (landscape) 16.dp else 40.dp))
+
+                // Artwork Card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(artFraction)
+                        .aspectRatio(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Outer glow shadow
+                    if (isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scale(1.05f)
+                                .clip(RoundedCornerShape(32.dp))
+                                .alpha(0.2f)
+                                .background(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(WatermelonRed, Color.Transparent)
+                                    )
+                                )
+                        )
+                    }
+
+                    Card(
                         modifier = Modifier
                             .fillMaxSize()
-                            .scale(1.08f)
-                            .clip(RoundedCornerShape(28.dp))
-                            .alpha(0.15f)
-                            .background(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(WatermelonRed, Color.Transparent),
-                                    radius = 400f
-                                )
-                            )
-                    )
+                            .scale(pulseAnim)
+                            .border(
+                                BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                                RoundedCornerShape(28.dp)
+                            ),
+                        shape = RoundedCornerShape(28.dp),
+                        elevation = CardDefaults.cardElevation(16.dp)
+                    ) {
+                        AsyncImage(
+                            model = state.artworkUrl.takeIf { it.isNotBlank() }
+                                ?: com.watermelon.core.designsystem.R.drawable.app_logo,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
                 }
 
-                Card(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .scale(pulseAnim),
-                    shape = RoundedCornerShape(24.dp),
-                    elevation = CardDefaults.cardElevation(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Spacer(modifier = Modifier.height(if (landscape) 20.dp else 44.dp))
+
+                // Title & Artist details row
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.Start
                 ) {
-                    AsyncImage(
-                        model = state.artworkUrl.takeIf { it.isNotBlank() }
-                            ?: com.watermelon.core.designsystem.R.drawable.app_logo,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize()
+                    Text(
+                        text = state.currentTitle.takeIf { it.isNotBlank() } ?: "Unknown Title",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = state.currentArtist.takeIf { it.isNotBlank() } ?: "Unknown Artist",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(if (landscape) 16.dp else 32.dp))
+                if (viewModel.isAutoplayEnabled()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Start)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(WatermelonRed.copy(alpha = 0.15f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Autoplay Active",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = WatermelonRed
+                        )
+                    }
+                }
 
-            // Title & Artist
-            Text(
-                text = state.currentTitle.takeIf { it.isNotBlank() } ?: "Unknown Title",
-                style = MaterialTheme.typography.headlineMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            if (viewModel.isAutoplayEnabled()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Autoplay",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = WatermelonRed.copy(alpha = 0.8f)
-                )
-            }
-            Text(
-                text = state.currentArtist.takeIf { it.isNotBlank() } ?: "Unknown Artist",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                Spacer(modifier = Modifier.height(if (landscape) 16.dp else 28.dp))
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Seekbar with duration labels — tap or drag to seek
-            val currentProgress = remember(state.positionMs, state.durationMs) {
-                if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs.toFloat() else 0f
-            }
-            val displayProgress = localProgress ?: currentProgress
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
+                // Seekbar with custom thin tracking
+                val currentProgress = remember(state.positionMs, state.durationMs) {
+                    if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs.toFloat() else 0f
+                }
+                val displayProgress = localProgress ?: currentProgress
                 var seekJob by remember { mutableStateOf<Job?>(null) }
+
                 Slider(
                     value = displayProgress.coerceIn(0f, 1f),
                     onValueChange = {
                         val progress = it.coerceIn(0f, 1f)
                         localProgress = progress
-                        // Debounce seek during drag; seek immediately on tap
                         seekJob?.cancel()
                         seekJob = scope.launch {
                             delay(50)
@@ -360,225 +401,211 @@ fun PlayerScreen(
                     enabled = state.durationMs > 0 && !state.isRadioStream,
                     modifier = Modifier.fillMaxWidth(),
                     colors = SliderDefaults.colors(
-                        thumbColor = WatermelonRed,
+                        thumbColor = Color.White,
                         activeTrackColor = WatermelonRed,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                        inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
                     )
                 )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    formatDuration(if (localProgress != null) (localProgress!! * state.durationMs).toLong() else state.positionMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    formatDuration(state.durationMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Playback controls
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        bottom = WindowInsets.navigationBars.asPaddingValues()
-                            .calculateBottomPadding() + 8.dp
-                    ),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { viewModel.toggleShuffle() }) {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (state.isShuffleOn) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.playPrevious()
-                    },
-                    enabled = state.hasPrevious,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.SkipPrevious,
-                        contentDescription = "Previous",
-                        modifier = Modifier.size(36.dp),
-                        tint = if (state.hasPrevious) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                    )
-                }
-
-                // Main play button with red background
-                FilledIconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.togglePlayPause()
-                    },
-                    modifier = Modifier.size(72.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = WatermelonRed,
-                        contentColor = Color.White
-                    ),
-                    shape = CircleShape
-                ) {
-                    if (state.isBuffering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(32.dp),
-                            color = Color.White,
-                            strokeWidth = 3.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (state.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.playNext()
-                    },
-                    enabled = state.hasNext,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.SkipNext,
-                        contentDescription = "Next",
-                        modifier = Modifier.size(36.dp),
-                        tint = if (state.hasNext) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                    )
-                }
-
-                IconButton(onClick = { viewModel.toggleRepeat() }) {
-                    val (icon, desc) = when (state.repeatMode) {
-                        RepeatMode.ONE -> Icons.Filled.RepeatOne to "Repeat One"
-                        else -> Icons.Filled.Repeat to "Repeat"
-                    }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = desc,
-                        tint = if (state.repeatMode != RepeatMode.NONE) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            // Error card
-            if (state.errorMessage != null) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = state.errorMessage ?: "",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = { viewModel.retryCurrent() }) {
-                            Text("Retry")
-                        }
-                    }
-                }
-            }
-
-            // Lyrics - only shown if available
-            val lyrics = state.lyrics
-            if (state.isLyricsLoading) {
-                Spacer(modifier = Modifier.height(20.dp))
-                CircularProgressIndicator(
-                    modifier = Modifier.size(28.dp),
-                    color = WatermelonRed,
-                    strokeWidth = 2.dp
-                )
-            } else if (!lyrics.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(20.dp))
-                OutlinedCard(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 260.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-                    colors = CardDefaults.outlinedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
-                    )
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    val lyricsScroll = rememberScrollState()
-                    Column(
-                        modifier = Modifier
-                            .padding(16.dp)
-                            .verticalScroll(lyricsScroll)
+                    Text(
+                        formatDuration(if (localProgress != null) (localProgress!! * state.durationMs).toLong() else state.positionMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        formatDuration(state.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(if (landscape) 12.dp else 24.dp))
+
+                // Playback controls row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { viewModel.toggleShuffle() },
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Text(
-                            text = "Lyrics",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = WatermelonRed
+                        Icon(
+                            imageVector = Icons.Filled.Shuffle,
+                            contentDescription = "Shuffle",
+                            tint = if (state.isShuffleOn) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(24.dp)
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = lyrics,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.fillMaxWidth()
+                    }
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.playPrevious()
+                        },
+                        enabled = state.hasPrevious,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.SkipPrevious,
+                            contentDescription = "Previous",
+                            modifier = Modifier.size(36.dp),
+                            tint = if (state.hasPrevious) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        )
+                    }
+
+                    // Center Play/Pause button with gradient ring
+                    FilledIconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.togglePlayPause()
+                        },
+                        modifier = Modifier.size(76.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = WatermelonRed,
+                            contentColor = Color.White
+                        ),
+                        shape = CircleShape
+                    ) {
+                        if (state.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(32.dp),
+                                color = Color.White,
+                                strokeWidth = 3.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(42.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.playNext()
+                        },
+                        enabled = state.hasNext,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.SkipNext,
+                            contentDescription = "Next",
+                            modifier = Modifier.size(36.dp),
+                            tint = if (state.hasNext) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.toggleRepeat() },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        val (icon, desc) = when (state.repeatMode) {
+                            RepeatMode.ONE -> Icons.Filled.RepeatOne to "Repeat One"
+                            else -> Icons.Filled.Repeat to "Repeat"
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = desc,
+                            tint = if (state.repeatMode != RepeatMode.NONE) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
-            }
 
-            if (state.durationMs > 0) {
-                Spacer(modifier = Modifier.height(16.dp))
-                OutlinedButton(
-                    onClick = {
-                        val shareText = buildString {
-                            append("Listening to \"${state.currentTitle}\" by ${state.currentArtist} on Watermelon ")
-                            append("🍉")
+                // Temporary Now Playing Banner Ad (8 seconds display per song)
+                PlayerBannerAd(
+                    isPremium = state.isPremium,
+                    adUnitId = state.adUnitId,
+                    songId = state.currentSongId
+                )
+
+
+
+                // Error Card
+                if (state.errorMessage != null) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(text = state.errorMessage ?: "", color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = { viewModel.retryCurrent() }) {
+                                Text("Retry")
+                            }
                         }
-                        val sendIntent = Intent().apply {
-                            action = Intent.ACTION_SEND
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareText)
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, null))
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Share,
-                        contentDescription = "Share",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Share this song")
+                    }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(32.dp))
-        }
+                // Lyrics - only shown if available
+                val lyrics = state.lyrics
+                if (state.isLyricsLoading) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), color = WatermelonRed, strokeWidth = 2.dp)
+                } else if (!lyrics.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    OutlinedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 260.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+                        )
+                    ) {
+                        val lyricsScroll = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .padding(16.dp)
+                                .verticalScroll(lyricsScroll)
+                        ) {
+                            Text("Lyrics", style = MaterialTheme.typography.titleMedium, color = WatermelonRed)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(text = lyrics, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+
+                if (state.durationMs > 0) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val shareText = "Listening to \"${state.currentTitle}\" by ${state.currentArtist} on Watermelon 🍉"
+                            val sendIntent = Intent().apply {
+                                action = Intent.ACTION_SEND
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, null))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = "Share", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Share this song")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(32.dp))
+            }
         }
     }
 
@@ -636,6 +663,30 @@ fun PlayerScreen(
                         )
                     }
                 }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            "Create New Playlist",
+                            maxLines = 1,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Create Playlist",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.onDismissAddToPlaylist()
+                            onCreatePlaylist()
+                        }
+                )
             }
         }
     }

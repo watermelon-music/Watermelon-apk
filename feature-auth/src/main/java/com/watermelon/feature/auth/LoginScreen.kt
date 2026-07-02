@@ -38,6 +38,7 @@ import com.watermelon.core.designsystem.theme.WatermelonRed
 import com.watermelon.core.designsystem.theme.WatermelonRedDark
 import kotlinx.coroutines.delay
 
+
 @Composable
 fun LoginScreen(
     onNavigateToRegister: () -> Unit,
@@ -63,19 +64,24 @@ fun LoginScreen(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background,
-                        WatermelonRed.copy(alpha = 0.15f)
-                    )
-                )
-            ),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Full screen custom background
+        Image(
+            painter = painterResource(id = R.drawable.auth_bg_new),
+            contentDescription = "Background",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        
+        // Dark overlay for better text readability over the painting
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.3f))
+        )
+
         Column(
             modifier = Modifier
                 .widthIn(max = 480.dp)
@@ -91,11 +97,16 @@ fun LoginScreen(
                 enter = fadeIn(tween(600)) + slideInVertically(tween(600)) { it / 3 }
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    // Watermelon logo text
+                    Image(
+                        painter = painterResource(id = R.drawable.watermelon_slice),
+                        contentDescription = "Logo",
+                        modifier = Modifier.size(80.dp)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = "WATERMELON",
                         style = MaterialTheme.typography.displaySmall.copy(
-                            color = WatermelonRed,
+                            color = Color.White,
                             letterSpacing = 4.sp
                         ),
                         textAlign = TextAlign.Center
@@ -104,7 +115,7 @@ fun LoginScreen(
                     Text(
                         text = "Your music. Your vibe.",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color.White.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center
                     )
                 }
@@ -116,13 +127,14 @@ fun LoginScreen(
                 visible = isVisible,
                 enter = fadeIn(tween(700, delayMillis = 200)) + slideInVertically(tween(700, delayMillis = 200)) { it / 4 }
             ) {
+                // Frosted Glassmorphism Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
                     ),
-                    elevation = CardDefaults.cardElevation(8.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 16.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -223,11 +235,12 @@ fun LoginScreen(
                 TextButton(onClick = onNavigateToRegister) {
                     Text(
                         "Don't have an account? ",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = Color.White.copy(alpha = 0.9f)
                     )
                     Text(
                         "Create Account",
-                        color = WatermelonRed
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }

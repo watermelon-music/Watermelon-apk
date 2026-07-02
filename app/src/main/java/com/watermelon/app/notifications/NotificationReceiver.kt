@@ -110,20 +110,24 @@ class NotificationReceiver : BroadcastReceiver() {
     private fun checkBroadcasts(context: Context) {
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
-                val latest = authRepository.fetchLatestActiveBroadcast()
-                if (latest != null) {
+                val broadcasts = authRepository.fetchLatestActiveBroadcasts(6)
+                if (broadcasts.isNotEmpty()) {
                     val prefs = context.getSharedPreferences("watermelon_prefs", Context.MODE_PRIVATE)
                     val lastBroadcastId = prefs.getLong("last_broadcast_id", -1)
-                    if (latest.id > lastBroadcastId) {
-                        showBroadcastNotification(context, latest.message, latest.sender)
-                        prefs.edit().putLong("last_broadcast_id", latest.id).apply()
+                    val newBroadcasts = broadcasts.filter { it.id > lastBroadcastId }.sortedBy { it.id }
+                    if (newBroadcasts.isNotEmpty()) {
+                        newBroadcasts.forEach { broadcast ->
+                            showBroadcastNotification(context, broadcast.id.toInt(), broadcast.message, broadcast.sender)
+                        }
+                        val maxId = newBroadcasts.maxOf { it.id }
+                        prefs.edit().putLong("last_broadcast_id", maxId).apply()
                     }
                 }
             }.onFailure { Timber.e(it, "Failed to check broadcasts in background") }
         }
     }
 
-    private fun showBroadcastNotification(context: Context, message: String, sender: String = "Watermelon") {
+    private fun showBroadcastNotification(context: Context, notificationId: Int, message: String, sender: String = "Watermelon") {
         val channelId = "watermelon_broadcasts_v2"
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.watermelon_tone}")
@@ -165,7 +169,7 @@ class NotificationReceiver : BroadcastReceiver() {
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 
-        notificationManager.notify(998, builder.build())
+        notificationManager.notify(notificationId, builder.build())
     }
 
     companion object {

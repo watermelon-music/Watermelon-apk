@@ -5,40 +5,41 @@ import retrofit2.http.POST
 
 interface PaymentApi {
 
-    @POST("payments/create")
-    suspend fun createOrder(@Body request: CreateOrderRequest): CreateOrderResponse
+    @POST("https://watermelon-api-oxx2.onrender.com/payments/create-order")
+    suspend fun createOrder(
+        @Body request: BackendCreateOrderRequest
+    ): BackendCreateOrderResponse
 
-    @POST("payments/verify")
-    suspend fun verifyPayment(@Body request: VerifyPaymentRequest): VerifyPaymentResponse
+    @POST("https://watermelon-api-oxx2.onrender.com/payments/verify-payment")
+    suspend fun verifyPayment(
+        @Body request: BackendVerifyPaymentRequest
+    ): BackendVerifyPaymentResponse
 }
 
-data class CreateOrderRequest(
+data class BackendCreateOrderRequest(
     val userId: String,
+    val email: String,
+    val phone: String,
+    val name: String,
     val amount: Int,
-    val currency: String = "INR",
     val plan: String
 )
 
-data class CreateOrderResponse(
+data class BackendCreateOrderResponse(
     val success: Boolean,
     val orderId: String?,
-    val amount: Int?,
-    val currency: String?,
-    val message: String? = null
+    val paymentSessionId: String?,
+    val paymentLink: String?,
+    val message: String?
 )
 
-data class VerifyPaymentRequest(
+data class BackendVerifyPaymentRequest(
     val orderId: String,
-    val paymentId: String,
-    val signature: String,
     val userId: String,
-    val email: String,
-    val plan: String,
-    val amount: Int = 0,
-    val currency: String = "INR"
+    val plan: String
 )
 
-data class VerifyPaymentResponse(
+data class BackendVerifyPaymentResponse(
     val success: Boolean,
-    val message: String? = null
+    val message: String?
 )

@@ -15,12 +15,18 @@ import io.github.jan.supabase.gotrue.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -36,6 +42,10 @@ class AuthRepositoryImpl @Inject constructor(
 ) : AuthRepository {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val refreshTrigger = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(replay = 1).apply {
+        tryEmit(Unit)
+    }
 
     override suspend fun signUp(username: String, email: String, password: String): Result<Unit> = runCatching {
         client.auth.signUpWith(Email) {
@@ -116,6 +126,9 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun isEmailVerified(): Boolean {
+        if (prefs.getBoolean(KEY_EMAIL_VERIFIED, false)) {
+            return true
+        }
         val fresh = runCatching { client.auth.refreshCurrentSession() }
         val user = client.auth.currentUserOrNull()
         if (user != null) {
@@ -174,6 +187,19 @@ class AuthRepositoryImpl @Inject constructor(
         }) {
             filter { eq("id", uid) }
         }
+        refreshTrigger.emit(Unit)
+        Unit
+    }
+
+    override suspend fun updateUserPlan(plan: String): Result<Unit> = runCatching {
+        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
+        client.postgrest.from("profiles").update({
+            set("plan", plan)
+        }) {
+            filter { eq("id", uid) }
+        }
+        prefs.edit().putString(KEY_PLAN, plan).apply()
+        refreshTrigger.emit(Unit)
         Unit
     }
 
@@ -184,6 +210,7 @@ class AuthRepositoryImpl @Inject constructor(
         }) {
             filter { eq("id", uid) }
         }
+        refreshTrigger.emit(Unit)
         Unit
     }
 
@@ -194,6 +221,7 @@ class AuthRepositoryImpl @Inject constructor(
         }) {
             filter { eq("id", uid) }
         }
+        refreshTrigger.emit(Unit)
         Unit
     }
 
@@ -251,10 +279,13 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override fun getCurrentUser(): Flow<User?> {
-        return client.auth.sessionStatus.map { status ->
+        return kotlinx.coroutines.flow.combine(
+            client.auth.sessionStatus,
+            refreshTrigger
+        ) { status, _ ->
             when (status) {
                 is SessionStatus.Authenticated -> {
-                    val supaUser = status.session.user ?: return@map null
+                    val supaUser = status.session.user ?: return@combine null
                     val profile = runCatching {
                         client.postgrest.from("profiles")
                             .select { filter { eq("id", supaUser.id) } }
@@ -264,8 +295,13 @@ class AuthRepositoryImpl @Inject constructor(
                     if (profile?.is_banned == true) {
                         client.auth.signOut()
                         prefs.edit().clear().apply()
-                        return@map null
+                        return@combine null
                     }
+
+                    val googleAvatar = supaUser.userMetadata?.get("avatar_url")?.jsonPrimitive?.contentOrNull
+                        ?: supaUser.userMetadata?.get("picture")?.jsonPrimitive?.contentOrNull
+                    val googleName = supaUser.userMetadata?.get("full_name")?.jsonPrimitive?.contentOrNull
+                        ?: supaUser.userMetadata?.get("name")?.jsonPrimitive?.contentOrNull
 
                     User(
                         id = supaUser.id,
@@ -274,13 +310,16 @@ class AuthRepositoryImpl @Inject constructor(
                             ?: supaUser.email?.substringBefore("@")
                             ?: "User",
                         displayName = profile?.display_name
+                            ?: googleName
                             ?: supaUser.email?.substringBefore("@")
                             ?: "User",
-                        avatarUrl = profile?.avatar_url
+                        avatarUrl = profile?.avatar_url?.takeIf { it.isNotBlank() }
+                            ?: googleAvatar?.takeIf { it.isNotBlank() }
                             ?: "https://api.dicebear.com/10.x/toon-head/svg?seed=${profile?.username ?: supaUser.email ?: supaUser.id}",
                         plan = runCatching {
                             SubscriptionPlan.valueOf(profile?.plan ?: "FREE")
-                        }.getOrDefault(SubscriptionPlan.FREE)
+                        }.getOrDefault(SubscriptionPlan.FREE),
+                        planExpiresAt = profile?.plan_expires_at
                     )
                 }
                 else -> null
@@ -318,7 +357,7 @@ class AuthRepositoryImpl @Inject constructor(
             prefs.edit().clear().apply()
             return null
         }
-        return User(
+        val user = User(
             id = supaUser.id,
             email = supaUser.email ?: "",
             username = profile?.username
@@ -331,32 +370,37 @@ class AuthRepositoryImpl @Inject constructor(
                 ?: "https://api.dicebear.com/10.x/toon-head/svg?seed=${profile?.username ?: supaUser.email ?: supaUser.id}",
             plan = runCatching {
                 SubscriptionPlan.valueOf(profile?.plan ?: "FREE")
-            }.getOrDefault(SubscriptionPlan.FREE)
+            }.getOrDefault(SubscriptionPlan.FREE),
+            planExpiresAt = profile?.plan_expires_at
         )
+
+        refreshTrigger.emit(Unit)
+        return user
     }
 
     override suspend fun getCurrentAccessToken(): String? {
         return client.auth.currentSessionOrNull()?.accessToken
     }
 
-    override suspend fun fetchLatestActiveBroadcast(): com.watermelon.domain.model.Broadcast? = runCatching {
-        val row = client.postgrest.from("broadcasts")
+    override suspend fun fetchLatestActiveBroadcasts(limit: Int): List<com.watermelon.domain.model.Broadcast> = runCatching {
+        val rows = client.postgrest.from("broadcasts")
             .select {
                 filter { eq("active", true) }
                 order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
-                limit(1)
+                limit(limit.toLong())
             }
             .decodeList<BroadcastRow>()
-            .firstOrNull() ?: return null
 
-        com.watermelon.domain.model.Broadcast(
-            id = row.id,
-            message = row.message,
-            sender = row.sender,
-            active = row.active,
-            createdAt = row.created_at
-        )
-    }.onFailure { timber.log.Timber.e(it, "fetchLatestActiveBroadcast failed") }.getOrNull()
+        rows.map { row ->
+            com.watermelon.domain.model.Broadcast(
+                id = row.id,
+                message = row.message,
+                sender = row.sender,
+                active = row.active,
+                createdAt = row.created_at
+            )
+        }
+    }.onFailure { timber.log.Timber.e(it, "fetchLatestActiveBroadcasts failed") }.getOrDefault(emptyList())
 
     override suspend fun checkRemoteConfig(): RemoteConfig? = runCatching {
         val row = client.postgrest.from("remote_config")
@@ -373,6 +417,13 @@ class AuthRepositoryImpl @Inject constructor(
             freeMaxPlaylists = row.free_max_playlists
         )
     }.onFailure { timber.log.Timber.e(it, "checkRemoteConfig failed") }.getOrNull()
+
+    override fun getGoogleAvatarUrlSync(): String? {
+        val supaUser = client.auth.currentUserOrNull() ?: return null
+        val googleAvatar = supaUser.userMetadata?.get("avatar_url")?.jsonPrimitive?.contentOrNull
+            ?: supaUser.userMetadata?.get("picture")?.jsonPrimitive?.contentOrNull
+        return googleAvatar?.takeIf { it.isNotBlank() }
+    }
 
     companion object {
         private const val PREFS_NAME = "watermelon_auth"

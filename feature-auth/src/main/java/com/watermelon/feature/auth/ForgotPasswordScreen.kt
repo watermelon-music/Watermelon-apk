@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,8 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -49,19 +51,24 @@ fun ForgotPasswordScreen(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background,
-                        Color(0xFF1A0505)
-                    )
-                )
-            ),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Full screen custom background
+        Image(
+            painter = painterResource(id = R.drawable.auth_bg_new),
+            contentDescription = "Background",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        
+        // Dark overlay for better text readability over the painting
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.3f))
+        )
+
         Column(
             modifier = Modifier
                 .widthIn(max = 480.dp)
@@ -77,10 +84,16 @@ fun ForgotPasswordScreen(
                 enter = fadeIn(tween(600)) + slideInVertically(tween(600)) { it / 3 }
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        painter = painterResource(id = R.drawable.watermelon_slice),
+                        contentDescription = "Logo",
+                        modifier = Modifier.size(80.dp)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = "WATERMELON",
                         style = MaterialTheme.typography.displaySmall.copy(
-                            color = WatermelonRed,
+                            color = Color.White,
                             letterSpacing = 4.sp
                         ),
                         textAlign = TextAlign.Center
@@ -89,7 +102,7 @@ fun ForgotPasswordScreen(
                     Text(
                         text = "Password Recovery",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color.White.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center
                     )
                 }
@@ -105,9 +118,9 @@ fun ForgotPasswordScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
                     ),
-                    elevation = CardDefaults.cardElevation(8.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 16.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -196,7 +209,7 @@ fun ForgotPasswordScreen(
                 enter = fadeIn(tween(800, delayMillis = 400))
             ) {
                 TextButton(onClick = onNavigateToLogin) {
-                    Text("Back to Sign In", color = WatermelonRed)
+                    Text("Back to Sign In", color = Color.White)
                 }
             }
         }

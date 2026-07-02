@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.watermelon.domain.model.Song
 import com.watermelon.domain.autoplay.AutoplayEngine
 import com.watermelon.domain.autoplay.TransitionTracker
+import com.watermelon.domain.model.SubscriptionPlan
 import com.watermelon.domain.player.PlaybackCommandDispatcher
+import com.watermelon.domain.repository.AuthRepository
 import com.watermelon.domain.repository.DownloadRepository
 import com.watermelon.domain.repository.LyricsRepository
 import com.watermelon.domain.repository.RadioStationRepository
@@ -62,7 +64,9 @@ data class PlayerUiState(
     val isDownloading: Boolean = false,
     val downloadProgress: Float = 0f,
     val downloadErrorMessage: String? = null,
-    val isRadioStream: Boolean = false
+    val isRadioStream: Boolean = false,
+    val isPremium: Boolean = false,
+    val adUnitId: String = "ca-app-pub-2012618948788123/8054753408"
 )
 
 @HiltViewModel
@@ -79,7 +83,8 @@ class PlayerViewModel @Inject constructor(
     private val downloadRepository: com.watermelon.domain.repository.DownloadRepository,
     private val autoplayEngine: AutoplayEngine,
     private val transitionTracker: TransitionTracker,
-    private val commandDispatcher: PlaybackCommandDispatcher
+    private val commandDispatcher: PlaybackCommandDispatcher,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -109,6 +114,7 @@ class PlayerViewModel @Inject constructor(
     private var consecutiveErrors = 0
     private var currentExtractionJob: Job? = null
     private val MAX_CONSECUTIVE_ERRORS = 3
+    private var lastDatabaseUpdatePositionMs = 0L
 
     private var positionUpdateJob: Job? = null
     private var currentRadioStation: com.watermelon.domain.model.RadioStation? = null
@@ -232,6 +238,14 @@ class PlayerViewModel @Inject constructor(
         // Always run the position updater while the ViewModel is alive; the loop
         // throttles itself when nothing is playing.
         startPositionUpdates()
+
+        authRepository.getCurrentUser()
+            .onEach { user ->
+                val premium = user?.plan != null && user.plan != SubscriptionPlan.FREE
+                _uiState.update { it.copy(isPremium = premium) }
+            }
+            .catch { /* ignore */ }
+            .launchIn(viewModelScope)
     }
 
     private fun loadPlaylists() {
@@ -379,19 +393,21 @@ class PlayerViewModel @Inject constructor(
         val song = internalQueue.getOrNull(currentIndex) ?: return
         val previousId = _uiState.value.currentSongId
         if (currentPlayStartMs > 0 && previousId.isNotBlank() && previousId != song.id) {
-            val elapsedMs = System.currentTimeMillis() - currentPlayStartMs
+            val previousPosition = _uiState.value.positionMs
+            val unsavedMs = previousPosition - lastDatabaseUpdatePositionMs
             val previousSong = internalQueue.find { it.id == previousId }
-            if (previousSong != null) {
+            if (unsavedMs >= 1000L && previousSong != null) {
                 viewModelScope.launch {
                     runCatching {
                         userActionsRepository.recordRecentlyPlayed(
                             previousSong,
-                            elapsedMs.coerceIn(0, previousSong.durationMs)
+                            unsavedMs.coerceIn(0, previousSong.durationMs)
                         )
                     }
                 }
             }
         }
+        lastDatabaseUpdatePositionMs = 0L
         currentPlayStartMs = System.currentTimeMillis()
         viewModelScope.launch {
             runCatching { userActionsRepository.recordRecentlyPlayed(song, 0L) }
@@ -480,6 +496,18 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun resume() {
+        if (!streamingRepository.isPlaying()) {
+            streamingRepository.resume()
+        }
+    }
+
+    fun pause() {
+        if (streamingRepository.isPlaying()) {
+            streamingRepository.pause()
+        }
+    }
+
     fun playNext() {
         if (hasNextInternal()) {
             playNextInternal()
@@ -509,6 +537,7 @@ class PlayerViewModel @Inject constructor(
         _skipPositionUpdatesUntil.value = System.currentTimeMillis() + 500
         _uiState.update { it.copy(positionMs = clamped) }
         streamingRepository.seekTo(clamped)
+        lastDatabaseUpdatePositionMs = clamped
     }
 
     fun updatePosition() {
@@ -521,6 +550,24 @@ class PlayerViewModel @Inject constructor(
                 positionMs = pos,
                 durationMs = if (dur > 0) dur else it.durationMs
             )
+        }
+
+        val currentSong = internalQueue.getOrNull(currentIndex)
+        if (streamingRepository.isPlaying() && currentSong != null) {
+            val elapsedSinceLastUpdate = pos - lastDatabaseUpdatePositionMs
+            if (elapsedSinceLastUpdate >= 10000L) { // 10 seconds
+                lastDatabaseUpdatePositionMs = pos
+                viewModelScope.launch {
+                    runCatching {
+                        userActionsRepository.recordRecentlyPlayed(
+                            currentSong,
+                            elapsedSinceLastUpdate
+                        )
+                    }
+                }
+            } else if (elapsedSinceLastUpdate < 0L) {
+                lastDatabaseUpdatePositionMs = pos
+            }
         }
     }
 

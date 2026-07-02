@@ -43,6 +43,9 @@ dependencies {
     implementation(libs.coil.compose)
     ksp(libs.hilt.compiler)
 
+    // AdMob Ads SDK
+    implementation(libs.play.services.ads)
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

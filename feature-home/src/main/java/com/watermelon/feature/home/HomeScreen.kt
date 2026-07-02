@@ -57,6 +57,14 @@ import com.watermelon.domain.model.Artist
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+data class MusicNews(
+    val imageUrl: String,
+    val title: String,
+    val source: String,
+    val timeAgo: String,
+    val url: String = ""
+)
+
 @Composable
 fun HomeScreen(
     onSearchClick: () -> Unit = {},
@@ -228,53 +236,6 @@ fun HomeScreenContent(
                 item {
                     SectionHeader(title = "Top Hits")
                     SongHorizontalRow(songs = uiState.trendingMusic.take(8), onSongClick = onSongClick)
-                }
-            }
-
-            // ── TRENDING ARTISTS ──
-            item {
-                SectionHeader(title = "Trending Artists")
-                if (uiState.trendingArtists.isNotEmpty()) {
-                    TrendingArtistsRow(
-                        artists = uiState.trendingArtists,
-                        onArtistClick = onArtistClick
-                    )
-                } else if (uiState.isLoading) {
-                    Box(modifier = Modifier.height(180.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    }
-                } else {
-                    Box(modifier = Modifier.height(100.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("Discover artists coming soon", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            // ── COMMUNITY PLAYLISTS ──
-            item {
-                SectionHeader(title = "Trending Playlists")
-                if (uiState.communityPlaylists.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        items(uiState.communityPlaylists, key = { it.id }) { playlist ->
-                            PlaylistBoxCard(
-                                playlist = playlist,
-                                cardWidth = cardWidth,
-                                onPlaylistClick = { onPlaylistClick(playlist) },
-                                onSaveClick = { onSaveCommunityPlaylist(playlist) }
-                            )
-                        }
-                    }
-                } else if (uiState.isLoading) {
-                    Box(modifier = Modifier.height(200.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    }
-                } else {
-                    Box(modifier = Modifier.height(100.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("No playlists yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
             }
 
@@ -849,6 +810,11 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
             SongHorizontalRow(songs = uiState.hollywood, onSongClick = onSongClick)
         }
     }
+    
+    item {
+        HomeNativeVideoAd(isPremium = uiState.isPremium, adUnitId = uiState.adUnitId)
+    }
+
     if (uiState.pop.isNotEmpty()) {
         item {
             SectionHeader(title = "Pop")
@@ -861,6 +827,11 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
             SongHorizontalRow(songs = uiState.rock, onSongClick = onSongClick)
         }
     }
+
+    item {
+        HomeStandardBanner(isPremium = uiState.isPremium, adUnitId = uiState.adUnitId)
+    }
+
     if (uiState.jazz.isNotEmpty()) {
         item {
             SectionHeader(title = "Jazz")
@@ -873,6 +844,11 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
             SongHorizontalRow(songs = uiState.classical, onSongClick = onSongClick)
         }
     }
+
+    item {
+        HomeNativeVideoAd(isPremium = uiState.isPremium, adUnitId = uiState.adUnitId)
+    }
+
     if (uiState.hiphop.isNotEmpty()) {
         item {
             SectionHeader(title = "Hip Hop")
@@ -886,6 +862,7 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
         }
     }
 }
+
 
 @Composable
 private fun SectionHeader(title: String) {

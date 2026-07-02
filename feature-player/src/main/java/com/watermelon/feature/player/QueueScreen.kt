@@ -70,7 +70,7 @@ fun QueueScreen(
                 verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
                 horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
             ) {
-                itemsIndexed(queue, key = { _, song -> song.id }) { index, song ->
+                itemsIndexed(queue) { index, song ->
                     val isCurrent = song.id == currentId
 
                     Card(

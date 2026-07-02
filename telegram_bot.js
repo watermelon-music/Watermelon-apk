@@ -1,8 +1,8 @@
 const { Telegraf, Markup } = require('telegraf');
 const { createClient } = require('@supabase/supabase-js');
 
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || 'YOUR_BOT_TOKEN_HERE';
-const ADMIN_CHAT_ID = process.env.TELEGRAM_ADMIN_CHAT_ID || 'YOUR_ADMIN_CHAT_ID';
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8829909918:AAGZ1_X1vcam7V_q-NGTSZxrR66oJHAKfFo';
+const ADMIN_CHAT_ID = process.env.TELEGRAM_ADMIN_CHAT_ID || '1132135764';
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://xljlceoircpibojirxob.supabase.co';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || 'YOUR_SERVICE_ROLE_KEY';
 
@@ -481,9 +481,9 @@ bot.command('maintenance', async (ctx) => {
   try {
     const { error } = await supabase.from('remote_config').update({ maintenance_mode: val }).neq('id', 0);
     if (error) throw error;
-    ctx.reply(`🛠️ Maintenance mode set to: ${val ? '🚨 ' + b('ON (Blocking Users)') : '🟢 ' + b('OFF')}`, { parse_mode: 'HTML' });
+    ctx.reply(`🛠️ Maintenance mode set to: ${val ? '🚨 ' + b('ON (Blocking Users)') : '🟢 ' + b('OFF')}`, { parse_mode: 'HTML', ...MAIN_KEYBOARD });
   } catch (e) {
-    ctx.reply(`❌ Database Error: ${e.message}. Ensure supabase has 'remote_config' table setup.`);
+    ctx.reply(`❌ Database Error: ${e.message}. Ensure supabase has 'remote_config' table setup.`, MAIN_KEYBOARD);
   }
 });
 
@@ -495,9 +495,9 @@ bot.command('toggle_youtube', async (ctx) => {
   try {
     const { error } = await supabase.from('remote_config').update({ disable_youtube: disable }).neq('id', 0);
     if (error) throw error;
-    ctx.reply(`📺 YouTube Stream set to: ${disable ? '❌ ' + b('DISABLED') : '🟢 ' + b('ENABLED')}`, { parse_mode: 'HTML' });
+    ctx.reply(`📺 YouTube Stream set to: ${disable ? '❌ ' + b('DISABLED') : '🟢 ' + b('ENABLED')}`, { parse_mode: 'HTML', ...MAIN_KEYBOARD });
   } catch (e) {
-    ctx.reply(`❌ Error: ${e.message}`);
+    ctx.reply(`❌ Error: ${e.message}`, MAIN_KEYBOARD);
   }
 });
 
@@ -509,9 +509,9 @@ bot.command('toggle_audius', async (ctx) => {
   try {
     const { error } = await supabase.from('remote_config').update({ disable_audius: disable }).neq('id', 0);
     if (error) throw error;
-    ctx.reply(`🎧 Audius Stream set to: ${disable ? '❌ ' + b('DISABLED') : '🟢 ' + b('ENABLED')}`, { parse_mode: 'HTML' });
+    ctx.reply(`🎧 Audius Stream set to: ${disable ? '❌ ' + b('DISABLED') : '🟢 ' + b('ENABLED')}`, { parse_mode: 'HTML', ...MAIN_KEYBOARD });
   } catch (e) {
-    ctx.reply(`❌ Error: ${e.message}`);
+    ctx.reply(`❌ Error: ${e.message}`, MAIN_KEYBOARD);
   }
 });
 
@@ -523,9 +523,9 @@ bot.command('toggle_jamendo', async (ctx) => {
   try {
     const { error } = await supabase.from('remote_config').update({ disable_jamendo: disable }).neq('id', 0);
     if (error) throw error;
-    ctx.reply(`🎵 Jamendo Stream set to: ${disable ? '❌ ' + b('DISABLED') : '🟢 ' + b('ENABLED')}`, { parse_mode: 'HTML' });
+    ctx.reply(`🎵 Jamendo Stream set to: ${disable ? '❌ ' + b('DISABLED') : '🟢 ' + b('ENABLED')}`, { parse_mode: 'HTML', ...MAIN_KEYBOARD });
   } catch (e) {
-    ctx.reply(`❌ Error: ${e.message}`);
+    ctx.reply(`❌ Error: ${e.message}`, MAIN_KEYBOARD);
   }
 });
 
@@ -536,9 +536,9 @@ bot.command('set_playlists', async (ctx) => {
   try {
     const { error } = await supabase.from('remote_config').update({ free_max_playlists: val }).neq('id', 0);
     if (error) throw error;
-    ctx.reply(`📋 Max Free Playlists count updated to: ${b(val)}`, { parse_mode: 'HTML' });
+    ctx.reply(`📋 Max Free Playlists count updated to: ${b(val)}`, { parse_mode: 'HTML', ...MAIN_KEYBOARD });
   } catch (e) {
-    ctx.reply(`❌ Error: ${e.message}`);
+    ctx.reply(`❌ Error: ${e.message}`, MAIN_KEYBOARD);
   }
 });
 
@@ -554,9 +554,9 @@ bot.command('broadcast', async (ctx) => {
       created_at: new Date().toISOString()
     });
     if (error) throw error;
-    ctx.reply(`📢 ${b('Broadcast Broadcasted!')}\n\n${i(msg)}`, { parse_mode: 'HTML' });
+    ctx.reply(`📢 ${b('Broadcast Broadcasted!')}\n\n${i(msg)}`, { parse_mode: 'HTML', ...MAIN_KEYBOARD });
   } catch (e) {
-    ctx.reply(`❌ Error: ${e.message}. Ensure database has 'broadcasts' table setup.`);
+    ctx.reply(`❌ Error: ${e.message}. Ensure database has 'broadcasts' table setup.`, MAIN_KEYBOARD);
   }
 });
 
@@ -814,6 +814,18 @@ bot.action('toggle_jam', async (ctx) => {
   } catch (e) {
     await ctx.answerCbQuery(`❌ Error: ${e.message}`);
   }
+});
+
+// Global error handling to prevent bot crashes
+bot.catch((err, ctx) => {
+  console.error(`Telegraf error for ${ctx.updateType}:`, err);
+  ctx.reply(`❌ An unexpected error occurred: ${err.message || err}`, MAIN_KEYBOARD).catch(() => {});
+});
+
+// Catch-all unhandled messages handler
+bot.on('message', (ctx) => {
+  if (!isAdmin(ctx)) return;
+  ctx.reply('🍉 Unknown command or text. Use /commands to see the full list of admin tools.', MAIN_KEYBOARD);
 });
 
 bot.launch();

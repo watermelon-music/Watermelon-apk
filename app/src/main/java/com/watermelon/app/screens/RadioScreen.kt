@@ -1007,3 +1007,73 @@ private fun ShimmerList() {
         }
     }
 }
+
+@Composable
+fun RadioAdCard(adUnitId: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var nativeAdState by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.google.android.gms.ads.nativead.NativeAd?>(null) }
+    var adFailed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(adUnitId) {
+        if (adFailed) return@LaunchedEffect
+        val adOptions = com.google.android.gms.ads.nativead.NativeAdOptions.Builder().build()
+        val adLoader = com.google.android.gms.ads.AdLoader.Builder(context, adUnitId)
+            .forNativeAd { nativeAd ->
+                nativeAdState = nativeAd
+            }
+            .withAdListener(object : com.google.android.gms.ads.AdListener() {
+                override fun onAdFailedToLoad(error: com.google.android.gms.ads.LoadAdError) {
+                    adFailed = true
+                }
+            })
+            .withNativeAdOptions(adOptions)
+            .build()
+        adLoader.loadAd(com.google.android.gms.ads.AdRequest.Builder().build())
+    }
+
+    androidx.compose.runtime.DisposableEffect(nativeAdState) {
+        onDispose {
+            nativeAdState?.destroy()
+        }
+    }
+
+    if (nativeAdState != null) {
+        androidx.compose.material3.Card(
+            modifier = Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1A1A1C)),
+            elevation = androidx.compose.material3.CardDefaults.cardElevation(3.dp)
+        ) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    val nativeAdView = android.view.LayoutInflater.from(ctx).inflate(
+                        ctx.resources.getIdentifier("native_ad_playlist_shape", "layout", ctx.packageName),
+                        null
+                    ) as com.google.android.gms.ads.nativead.NativeAdView
+                    
+                    nativeAdView.headlineView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_headline", "id", ctx.packageName))
+                    nativeAdView.advertiserView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_advertiser", "id", ctx.packageName))
+                    nativeAdView.iconView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_app_icon", "id", ctx.packageName))
+                    
+                    (nativeAdView.headlineView as android.widget.TextView).text = nativeAdState!!.headline
+                    if (nativeAdState!!.advertiser == null) {
+                        nativeAdView.advertiserView?.visibility = android.view.View.INVISIBLE
+                    } else {
+                        nativeAdView.advertiserView?.visibility = android.view.View.VISIBLE
+                        (nativeAdView.advertiserView as android.widget.TextView).text = nativeAdState!!.advertiser
+                    }
+                    
+                    if (nativeAdState!!.icon == null) {
+                        nativeAdView.iconView?.visibility = android.view.View.INVISIBLE
+                    } else {
+                        (nativeAdView.iconView as android.widget.ImageView).setImageDrawable(nativeAdState!!.icon?.drawable)
+                        nativeAdView.iconView?.visibility = android.view.View.VISIBLE
+                    }
+                    nativeAdView.setNativeAd(nativeAdState!!)
+                    nativeAdView
+                },
+                modifier = Modifier.fillMaxWidth().height(64.dp)
+            )
+        }
+    }
+}

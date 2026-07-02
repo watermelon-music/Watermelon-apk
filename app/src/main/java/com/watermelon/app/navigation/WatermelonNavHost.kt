@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -86,8 +87,7 @@ fun WatermelonNavHost(
             LaunchedEffect(isAuthenticated) {
                 if (hasNavigated.value) return@LaunchedEffect
                 val auth = isAuthenticated ?: return@LaunchedEffect
-                // Minimum splash dwell for branding.
-                delay(600)
+                
                 hasNavigated.value = true
                 val target = when {
                     !auth -> Routes.LOGIN
@@ -102,8 +102,16 @@ fun WatermelonNavHost(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
+                // Background Pattern
                 Image(
-                    painter = painterResource(id = R.drawable.app_logo),
+                    painter = painterResource(id = R.drawable.watermelon_pattern),
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(0.3f) // Subdued pattern
+                )
+                // Center Slice Logo
+                Image(
+                    painter = painterResource(id = R.drawable.watermelon_slice),
                     contentDescription = "Watermelon",
                     modifier = Modifier.size(200.dp)
                 )
@@ -287,6 +295,7 @@ fun WatermelonNavHost(
             PlayerScreen(
                 onBackClick = { navController.popBackStack() },
                 onQueueClick = { navController.navigate(Routes.QUEUE) },
+                onCreatePlaylist = { navController.navigate(Routes.CREATE_PLAYLIST) },
                 viewModel = playerViewModel
             )
         }
@@ -309,7 +318,13 @@ fun WatermelonNavHost(
             val profileViewModel: com.watermelon.app.screens.ProfileViewModel = hiltViewModel()
             ProfileScreen(
                 viewModel = profileViewModel,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onLogout = {
+                    playerViewModel.clearPlayer()
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
             )
         }
         composable(

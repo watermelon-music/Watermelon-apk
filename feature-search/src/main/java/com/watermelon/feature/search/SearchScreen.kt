@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +59,7 @@ fun SearchScreen(
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val toastMessage by viewModel.addToPlaylistMessage.collectAsStateWithLifecycle()
     val artistResults by viewModel.artistResults.collectAsStateWithLifecycle()
+    val isPremium by viewModel.isPremium.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val playPlaylistEvent by viewModel.playPlaylistEvent.collectAsStateWithLifecycle()
@@ -110,7 +112,8 @@ fun SearchScreen(
             selectedCategory = viewModel.selectedCategory.collectAsStateWithLifecycle().value,
             onCategorySelected = viewModel::onCategorySelected,
             artistResults = artistResults,
-            onArtistClick = onArtistClick
+            onArtistClick = onArtistClick,
+            isPremium = isPremium
         )
     }
 
@@ -185,10 +188,11 @@ fun SearchScreenContent(
     onSavePlaylist: (CommunityPlaylist) -> Unit = {},
     onPlaylistClick: (CommunityPlaylist) -> Unit = {},
     playlistResults: List<CommunityPlaylist> = emptyList(),
-    selectedCategory: SearchCategory = SearchCategory.ALL,
+    selectedCategory: SearchCategory = SearchCategory.SONGS,
     onCategorySelected: (SearchCategory) -> Unit = {},
     artistResults: List<Artist> = emptyList(),
-    onArtistClick: (Artist) -> Unit = {}
+    onArtistClick: (Artist) -> Unit = {},
+    isPremium: Boolean = false
 ) {
     val maxWidth = adaptiveMaxContentWidth()
     val widthModifier = if (maxWidth == androidx.compose.ui.unit.Dp.Unspecified)
@@ -237,27 +241,9 @@ fun SearchScreenContent(
             horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm)
         ) {
             FilterChip(
-                selected = selectedCategory == SearchCategory.ALL,
-                onClick = { onCategorySelected(SearchCategory.ALL) },
-                label = { Text("All") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = WatermelonRed,
-                    selectedLabelColor = Color.White
-                )
-            )
-            FilterChip(
                 selected = selectedCategory == SearchCategory.SONGS,
                 onClick = { onCategorySelected(SearchCategory.SONGS) },
                 label = { Text("Songs") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = WatermelonRed,
-                    selectedLabelColor = Color.White
-                )
-            )
-            FilterChip(
-                selected = selectedCategory == SearchCategory.PLAYLISTS,
-                onClick = { onCategorySelected(SearchCategory.PLAYLISTS) },
-                label = { Text("Community Playlist") },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = WatermelonRed,
                     selectedLabelColor = Color.White
@@ -309,7 +295,7 @@ fun SearchScreenContent(
                     verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
                 ) {
-                    items(artistResults, key = { it.id }) { artist ->
+                    items(artistResults) { artist ->
                         ArtistResultItem(
                             artist = artist,
                             onClick = { onArtistClick(artist) }
@@ -337,69 +323,43 @@ fun SearchScreenContent(
                     }
                 }
             }
-        } else if (selectedCategory == SearchCategory.PLAYLISTS) {
-            if (playlistResults.isNotEmpty()) {
+        } else {
+            if (results.isNotEmpty()) {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = adaptiveListMinSize()),
                     verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
                 ) {
-                    items(playlistResults, key = { it.id }) { playlist ->
-                        PlaylistResultItem(
-                            playlist = playlist,
-                            onClick = { onPlaylistClick(playlist) },
-                            onSave = { onSavePlaylist(playlist) }
+                    val countBeforeAd = 3
+                    val hasAd = results.size > countBeforeAd && !isPremium
+
+                    itemsIndexed(results.take(countBeforeAd)) { index, song ->
+                        SearchResultItem(
+                            song = song,
+                            onClick = { onSongClick(song, index, results) },
+                            onAddToPlaylist = { onAddToPlaylist(song) }
+                        )
+                    }
+
+                    if (hasAd) {
+                        item {
+                            SearchAdItem(
+                                isPremium = isPremium,
+                                adUnitId = "ca-app-pub-2012618948788123/8054753408"
+                            )
+                        }
+                    }
+
+                    itemsIndexed(results.drop(countBeforeAd)) { index, song ->
+                        val adjustedIndex = index + countBeforeAd
+                        SearchResultItem(
+                            song = song,
+                            onClick = { onSongClick(song, adjustedIndex, results) },
+                            onAddToPlaylist = { onAddToPlaylist(song) }
                         )
                     }
                 }
             } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(WatermelonSpacing.md))
-                        Text(
-                            text = "No playlists found",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            if (artistResults.isNotEmpty() && selectedCategory == SearchCategory.ALL) {
-                        Text(
-                            text = "Artists",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(
-                                start = adaptiveHorizontalPadding(),
-                                top = WatermelonSpacing.md,
-                                bottom = WatermelonSpacing.md
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = adaptiveHorizontalPadding()),
-                            horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
-                        ) {
-                            items(artistResults.take(10), key = { it.id }) { artist ->
-                                CompactArtistItem(
-                                    artist = artist,
-                                    onClick = { onArtistClick(artist) }
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(WatermelonSpacing.lg))
-                    }
-
-                    if (results.isEmpty() && playlistResults.isEmpty() && artistResults.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -413,63 +373,10 @@ fun SearchScreenContent(
                         )
                         Spacer(modifier = Modifier.height(WatermelonSpacing.md))
                         Text(
-                            text = "No results found",
+                            text = "No songs found",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-            } else {
-                Column {
-                    if (playlistResults.isNotEmpty()) {
-                        Text(
-                            text = "Playlists",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(
-                                start = adaptiveHorizontalPadding(),
-                                top = WatermelonSpacing.md,
-                                bottom = WatermelonSpacing.md
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = adaptiveHorizontalPadding()),
-                            horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
-                        ) {
-                            items(playlistResults, key = { it.id }) { playlist ->
-                                PlaylistResultItem(
-                                    playlist = playlist,
-                                    onClick = { onPlaylistClick(playlist) },
-                                    onSave = { onSavePlaylist(playlist) }
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(WatermelonSpacing.lg))
-                    }
-                    if (results.isNotEmpty()) {
-                        Text(
-                            text = "Songs",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(
-                                start = adaptiveHorizontalPadding(),
-                                bottom = WatermelonSpacing.md
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = adaptiveListMinSize()),
-                            verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
-                            horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
-                        ) {
-                            items(results, key = { it.id }) { song ->
-                                val index = results.indexOf(song)
-                                SearchResultItem(
-                                    song = song,
-                                    onClick = { onSongClick(song, index, results) },
-                                    onAddToPlaylist = { onAddToPlaylist(song) }
-                                )
-                            }
-                        }
                     }
                 }
             }

@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.watermelon.domain.repository.AuthRepository
+import com.watermelon.domain.model.SubscriptionPlan
 import javax.inject.Inject
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -34,8 +36,13 @@ import javax.inject.Inject
 class SearchViewModel @Inject constructor(
     private val musicCatalogRepository: MusicCatalogRepository,
     private val playlistRepository: PlaylistRepository,
-    private val artistRepository: ArtistRepository
+    private val artistRepository: ArtistRepository,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
+
+    val isPremium: StateFlow<Boolean> = authRepository.getCurrentUser()
+        .map { user -> user?.plan != null && user.plan != SubscriptionPlan.FREE }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -71,7 +78,7 @@ class SearchViewModel @Inject constructor(
     private val _addToPlaylistMessage = MutableStateFlow<String?>(null)
     val addToPlaylistMessage: StateFlow<String?> = _addToPlaylistMessage.asStateFlow()
 
-    private val _selectedCategory = MutableStateFlow(SearchCategory.ALL)
+    private val _selectedCategory = MutableStateFlow(SearchCategory.SONGS)
     val selectedCategory: StateFlow<SearchCategory> = _selectedCategory.asStateFlow()
 
     private val _playlistResults = MutableStateFlow<List<CommunityPlaylist>>(emptyList())
@@ -90,15 +97,10 @@ class SearchViewModel @Inject constructor(
             _query.collect { query ->
                 if (query.length >= 2) {
                     when (_selectedCategory.value) {
-                        SearchCategory.ALL, SearchCategory.PLAYLISTS -> searchPlaylists(query)
                         SearchCategory.SONGS -> { /* Song search handled by flow */ }
                         SearchCategory.ARTISTS -> searchArtists(query)
                     }
-                    if (_selectedCategory.value == SearchCategory.ALL) {
-                        searchArtists(query)
-                    }
                 } else {
-                    _playlistResults.value = emptyList()
                     _artistResults.value = emptyList()
                 }
             }
@@ -160,15 +162,7 @@ class SearchViewModel @Inject constructor(
 
     fun onCategorySelected(category: SearchCategory) {
         _selectedCategory.value = category
-        if (category == SearchCategory.PLAYLISTS && _query.value.length >= 2) {
-            viewModelScope.launch {
-                searchPlaylists(_query.value)
-            }
-        }
         if (category == SearchCategory.ARTISTS && _query.value.length >= 2) {
-            searchArtists(_query.value)
-        }
-        if (category == SearchCategory.ALL && _query.value.length >= 2) {
             searchArtists(_query.value)
         }
     }
@@ -209,5 +203,5 @@ class SearchViewModel @Inject constructor(
 }
 
 enum class SearchCategory {
-    ALL, SONGS, PLAYLISTS, ARTISTS
+    SONGS, ARTISTS
 }

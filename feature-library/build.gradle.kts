@@ -43,6 +43,7 @@ dependencies {
     ksp(libs.hilt.compiler)
 
     implementation(libs.coil.compose)
+    implementation(libs.play.services.ads)
     implementation(libs.qr.core)
 
     testImplementation(libs.junit)

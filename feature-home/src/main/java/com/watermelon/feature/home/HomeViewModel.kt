@@ -1,11 +1,13 @@
 package com.watermelon.feature.home
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.watermelon.data.remote.watermelon.WatermelonRepository
 import com.watermelon.domain.model.Artist
+import com.watermelon.domain.model.Broadcast
 import com.watermelon.domain.model.CommunityPlaylist
-import com.watermelon.domain.model.CuratedPlaylist
 import com.watermelon.domain.model.User
 import com.watermelon.domain.repository.AuthRepository
 import com.watermelon.domain.model.Playlist
@@ -15,13 +17,12 @@ import com.watermelon.domain.repository.MusicCatalogRepository
 import com.watermelon.domain.repository.PlaylistRepository
 import com.watermelon.domain.repository.UserActionsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.async
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -38,7 +39,8 @@ class HomeViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val artistRepository: ArtistRepository,
     private val watermelonRepository: WatermelonRepository,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -59,6 +61,9 @@ class HomeViewModel @Inject constructor(
     private val _user = MutableStateFlow<User?>(null)
     val user: StateFlow<User?> = _user.asStateFlow()
 
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences("watermelon_home_state", Context.MODE_PRIVATE)
+
     init {
         warmUpBackend()
         observeRecentlyPlayed()
@@ -66,12 +71,7 @@ class HomeViewModel @Inject constructor(
         loadHomeData()
         loadUser()
         loadPlaylists()
-        loadCommunityPlaylists()
-        loadCuratedPlaylists()
-        loadDemoRadioStations()
-        loadDemoNews()
-        loadTrendingArtists()
-        loadLanguagePlaylists()
+        loadBroadcasts()
         scheduleDailyTrendingRefresh()
     }
 
@@ -130,9 +130,17 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private fun loadBroadcasts() {
+        musicCatalogRepository.getActiveBroadcasts()
+            .catch { emit(emptyList()) }
+            .onEach { broadcasts ->
+                _uiState.update { it.copy(broadcasts = broadcasts) }
+            }
+            .launchIn(viewModelScope)
+    }
+
     /**
-     * Schedules a refresh of the trending section every day at 5:30 AM IST.
-     * IST = UTC+5:30, so 5:30 IST = 00:00 UTC.
+     * Schedules a refresh of all home sections every day at 5:30 AM IST.
      */
     private fun scheduleDailyTrendingRefresh() {
         viewModelScope.launch {
@@ -144,13 +152,14 @@ class HomeViewModel @Inject constructor(
                     set(Calendar.MINUTE, 30)
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
-                    // If 5:30 AM today has passed, target tomorrow
                     if (before(now)) add(Calendar.DAY_OF_YEAR, 1)
                 }
                 val delayMs = next.timeInMillis - now.timeInMillis
                 delay(delayMs)
+                // Full daily refresh
                 loadHomeData()
-                // Wait 24 h before next iteration (loop repeats)
+                loadBroadcasts()
+                // Wait 24 h before next iteration
                 delay(24 * 60 * 60 * 1000L)
             }
         }
@@ -167,34 +176,37 @@ class HomeViewModel @Inject constructor(
             .launchIn(viewModelScope)
 
         val genres = listOf(
-            "bollywood" to { songs: List<Song> -> _uiState.update { it.copy(bollywood = songs.take(7)) } },
-            "hollywood" to { songs: List<Song> -> _uiState.update { it.copy(hollywood = songs.take(7)) } },
-            "pop" to { songs: List<Song> -> _uiState.update { it.copy(pop = songs.take(7)) } },
-            "rock" to { songs: List<Song> -> _uiState.update { it.copy(rock = songs.take(7)) } },
-            "jazz" to { songs: List<Song> -> _uiState.update { it.copy(jazz = songs.take(7)) } },
-            "classical" to { songs: List<Song> -> _uiState.update { it.copy(classical = songs.take(7)) } },
-            "hiphop" to { songs: List<Song> -> _uiState.update { it.copy(hiphop = songs.take(7)) } },
+            "bollywood"  to { songs: List<Song> -> _uiState.update { it.copy(bollywood = songs.take(7)) } },
+            "hollywood"  to { songs: List<Song> -> _uiState.update { it.copy(hollywood = songs.take(7)) } },
+            "pop"        to { songs: List<Song> -> _uiState.update { it.copy(pop = songs.take(7)) } },
+            "rock"       to { songs: List<Song> -> _uiState.update { it.copy(rock = songs.take(7)) } },
+            "jazz"       to { songs: List<Song> -> _uiState.update { it.copy(jazz = songs.take(7)) } },
+            "classical"  to { songs: List<Song> -> _uiState.update { it.copy(classical = songs.take(7)) } },
+            "hiphop"     to { songs: List<Song> -> _uiState.update { it.copy(hiphop = songs.take(7)) } },
             "electronic" to { songs: List<Song> -> _uiState.update { it.copy(electronic = songs.take(7)) } }
         )
 
         for ((genre, updateState) in genres) {
             musicCatalogRepository.getSongsByGenre(genre)
                 .catch { emit(emptyList()) }
-                .onEach { songs ->
-                    updateState(songs)
-                }
+                .onEach { songs -> updateState(songs) }
                 .launchIn(viewModelScope)
         }
     }
 
-    /** Manually refresh all home data (trending + genres + favorites + recently played). */
+    /** Manually refresh all home data. */
     fun refresh() {
         loadHomeData()
+        loadBroadcasts()
     }
 
     private fun loadUser() {
         authRepository.getCurrentUser()
-            .onEach { _user.value = it }
+            .onEach { user ->
+                _user.value = user
+                val premium = user?.plan != null && user.plan != com.watermelon.domain.model.SubscriptionPlan.FREE
+                _uiState.update { it.copy(isPremium = premium) }
+            }
             .catch { _user.value = null }
             .launchIn(viewModelScope)
     }
@@ -203,193 +215,48 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             playlistRepository.getCommunityPlaylists()
                 .onSuccess { playlists ->
-                    val final = if (playlists.isEmpty()) demoPlaylists() else playlists
-                    _uiState.update { it.copy(communityPlaylists = final) }
+                    _uiState.update { it.copy(communityPlaylists = playlists) }
                 }
                 .onFailure {
                     Timber.e(it, "loadCommunityPlaylists failed")
-                    _uiState.update { it.copy(communityPlaylists = demoPlaylists()) }
+                    _uiState.update { s -> s.copy(communityPlaylists = emptyList()) }
                 }
-        }
-    }
-
-    private fun demoPlaylists(): List<CommunityPlaylist> = listOf(
-        CommunityPlaylist(
-            id = "demo_night_drive",
-            name = "Night Drive",
-            description = "Late night cruising vibes",
-            coverUrl = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=720",
-            ownerId = "system",
-            creatorDisplayName = "Watermelon",
-            tags = listOf("chill", "night"),
-            likeCount = 0,
-            songCount = 42,
-            isPublic = true,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
-        ),
-        CommunityPlaylist(
-            id = "demo_gym_rage",
-            name = "Gym Rage",
-            description = "Workout energy boosters",
-            coverUrl = "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=720",
-            ownerId = "system",
-            creatorDisplayName = "Watermelon",
-            tags = listOf("workout", "energy"),
-            likeCount = 0,
-            songCount = 38,
-            isPublic = true,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
-        ),
-        CommunityPlaylist(
-            id = "demo_lofi_rain",
-            name = "Rainy Lofi",
-            description = "Chill beats for rainy days",
-            coverUrl = "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?w=720",
-            ownerId = "system",
-            creatorDisplayName = "Watermelon",
-            tags = listOf("lofi", "rain"),
-            likeCount = 0,
-            songCount = 56,
-            isPublic = true,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
-        ),
-        CommunityPlaylist(
-            id = "demo_indie_discover",
-            name = "Indie Discoveries",
-            description = "Hidden indie gems",
-            coverUrl = "https://images.unsplash.com/photo-1493225255756-d9584f8606e9?w=720",
-            ownerId = "system",
-            creatorDisplayName = "Watermelon",
-            tags = listOf("indie", "discover"),
-            likeCount = 0,
-            songCount = 31,
-            isPublic = true,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
-        ),
-        CommunityPlaylist(
-            id = "demo_phonk_energy",
-            name = "Phonk Energy",
-            description = "Hard phonk beats",
-            coverUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=720",
-            ownerId = "system",
-            creatorDisplayName = "Watermelon",
-            tags = listOf("phonk", "hype"),
-            likeCount = 0,
-            songCount = 27,
-            isPublic = true,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
-        ),
-        CommunityPlaylist(
-            id = "demo_bollywood_hits",
-            name = "Bollywood Hits",
-            description = "Top Bollywood tracks",
-            coverUrl = "https://images.unsplash.com/photo-1514525253440-b393452e8d26?w=720",
-            ownerId = "system",
-            creatorDisplayName = "Watermelon",
-            tags = listOf("bollywood", "hits"),
-            likeCount = 0,
-            songCount = 64,
-            isPublic = true,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
-        )
-    )
-
-    private fun loadCuratedPlaylists() {
-        viewModelScope.launch {
-            val curated = listOf(
-                CuratedPlaylist(
-                    id = "curated_chill",
-                    title = "Chill Vibes",
-                    subtitle = "Relax and unwind",
-                    coverUrl = null,
-                    gradientColors = listOf("#667eea", "#764ba2"),
-                    songs = emptyList(),
-                    tag = "chill"
-                ),
-                CuratedPlaylist(
-                    id = "curated_workout",
-                    title = "Workout Mode",
-                    subtitle = "Pump up your session",
-                    coverUrl = null,
-                    gradientColors = listOf("#f093fb", "#f5576c"),
-                    songs = emptyList(),
-                    tag = "workout"
-                ),
-                CuratedPlaylist(
-                    id = "curated_party",
-                    title = "Party Hits",
-                    subtitle = "Get the party started",
-                    coverUrl = null,
-                    gradientColors = listOf("#4facfe", "#00f2fe"),
-                    songs = emptyList(),
-                    tag = "party"
-                ),
-                CuratedPlaylist(
-                    id = "curated_focus",
-                    title = "Deep Focus",
-                    subtitle = "Concentrate better",
-                    coverUrl = null,
-                    gradientColors = listOf("#43e97b", "#38f9d7"),
-                    songs = emptyList(),
-                    tag = "focus"
-                )
-            )
-            _uiState.update { it.copy(curatedPlaylists = curated) }
         }
     }
 
     private fun loadTrendingArtists() {
         viewModelScope.launch {
-            artistRepository.searchArtists("music")
+            artistRepository.getTrendingArtists()
                 .onSuccess { artists ->
-                    _uiState.update { it.copy(trendingArtists = artists.take(10)) }
+                    _uiState.update { it.copy(trendingArtists = artists.take(15)) }
                 }
                 .onFailure { Timber.e(it, "loadTrendingArtists failed") }
         }
     }
 
-    private fun loadLanguagePlaylists() {
+    private fun loadFeaturedArtists() {
         viewModelScope.launch {
-            val queries = listOf(
-                "Hindi songs playlist",
-                "English hits playlist",
-                "Telugu songs playlist",
-                "Tamil songs playlist",
-                "Spanish music playlist",
-                "Korean music playlist"
-            )
-            val languagePlaylists = mutableListOf<CommunityPlaylist>()
-            for (query in queries) {
-                playlistRepository.searchPlaylists(query)
-                    .onSuccess { results ->
-                        results.firstOrNull()?.let { languagePlaylists.add(it) }
-                    }
-            }
-            _uiState.update { it.copy(languagePlaylists = languagePlaylists) }
+            artistRepository.getFeaturedArtists()
+                .onSuccess { artists ->
+                    _uiState.update { it.copy(featuredArtists = artists.take(15)) }
+                }
+                .onFailure { Timber.e(it, "loadFeaturedArtists failed") }
         }
     }
 
     fun likeCommunityPlaylist(playlistId: String) {
         viewModelScope.launch {
             playlistRepository.likeCommunityPlaylist(playlistId)
-                .onSuccess {
-                    loadCommunityPlaylists()
-                }
+                .onSuccess { loadCommunityPlaylists() }
                 .onFailure { Timber.e(it, "likeCommunityPlaylist failed") }
         }
     }
 
     private val _openPlaylistDetail = MutableStateFlow<String?>(null)
-    val openPlaylistDetail: kotlinx.coroutines.flow.StateFlow<String?> = _openPlaylistDetail.asStateFlow()
+    val openPlaylistDetail: StateFlow<String?> = _openPlaylistDetail.asStateFlow()
 
     private val _youtubeSongsToPlay = MutableStateFlow<List<Song>?>(null)
-    val youtubeSongsToPlay: kotlinx.coroutines.flow.StateFlow<List<Song>?> = _youtubeSongsToPlay.asStateFlow()
+    val youtubeSongsToPlay: StateFlow<List<Song>?> = _youtubeSongsToPlay.asStateFlow()
 
     fun playYouTubePlaylist(playlist: CommunityPlaylist) {
         viewModelScope.launch {
@@ -427,78 +294,6 @@ class HomeViewModel @Inject constructor(
         _openPlaylistDetail.value = null
     }
 
-    private fun loadDemoNews() {
-        val demoNews = listOf(
-            MusicNews(
-                title = "Taylor Swift breaks streaming record with new album",
-                source = "Billboard",
-                imageUrl = "https://images.unsplash.com/photo-1493225255756-d9584f8606e9?w=720&q=80",
-                timeAgo = "2h ago"
-            ),
-            MusicNews(
-                title = "Spotify Wrapped 2024: Most streamed artists revealed",
-                source = "The Verge",
-                imageUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=720&q=80",
-                timeAgo = "5h ago"
-            ),
-            MusicNews(
-                title = "Kendrick Lamar announces world tour dates",
-                source = "Rolling Stone",
-                imageUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=720&q=80",
-                timeAgo = "8h ago"
-            ),
-            MusicNews(
-                title = "YouTube Music crosses 100 million subscribers",
-                source = "TechCrunch",
-                imageUrl = "https://images.unsplash.com/photo-1514320291840-2e0a9bf2a9ae?w=720&q=80",
-                timeAgo = "12h ago"
-            ),
-            MusicNews(
-                title = "Grammy nominations 2025: Full list announced",
-                source = "NME",
-                imageUrl = "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=720&q=80",
-                timeAgo = "1d ago"
-            ),
-        )
-        _uiState.update { it.copy(newsItems = demoNews) }
-    }
-
-    private fun loadDemoRadioStations() {
-        val demoStations = listOf(
-            com.watermelon.domain.model.RadioStation(
-                stationuuid = "1", name = "BBC Radio 1", url = "http://stream.live.vc.bbcmedia.co.uk/bbc_radio_one",
-                urlResolved = "http://stream.live.vc.bbcmedia.co.uk/bbc_radio_one",
-                homepage = "https://www.bbc.co.uk/radio1", favicon = "https://cdn-radiotime-logos.tunein.com/s24942d.png",
-                country = "UK", countrycode = "GB", language = "English", tags = "pop,music", votes = 5000, bitrate = 128
-            ),
-            com.watermelon.domain.model.RadioStation(
-                stationuuid = "2", name = "NPR News", url = "https://npr-ice.streamguys1.com/live.mp3",
-                urlResolved = "https://npr-ice.streamguys1.com/live.mp3",
-                homepage = "https://www.npr.org", favicon = "https://cdn-radiotime-logos.tunein.com/s28847d.png",
-                country = "USA", countrycode = "US", language = "English", tags = "news,talk", votes = 4200, bitrate = 128
-            ),
-            com.watermelon.domain.model.RadioStation(
-                stationuuid = "3", name = "தமிழ் FM", url = "https://tamilfm.stream.laut.fm/tamilfm",
-                urlResolved = "https://tamilfm.stream.laut.fm/tamilfm",
-                homepage = "https://laut.fm/tamilfm", favicon = "https://cdn-radiotime-logos.tunein.com/s174864d.png",
-                country = "India", countrycode = "IN", language = "Tamil", tags = "tamil,music", votes = 3800, bitrate = 128
-            ),
-            com.watermelon.domain.model.RadioStation(
-                stationuuid = "4", name = "LoFi Girl", url = "https://lofi.stream.laut.fm/lofi",
-                urlResolved = "https://lofi.stream.laut.fm/lofi",
-                homepage = "https://laut.fm/lofi", favicon = "https://cdn-radiotime-logos.tunein.com/s2967d.png",
-                country = "France", countrycode = "FR", language = "English", tags = "lofi,relax", votes = 6000, bitrate = 128
-            ),
-            com.watermelon.domain.model.RadioStation(
-                stationuuid = "5", name = "Radio City", url = "https://prclive1.listenon.in/RadioCity",
-                urlResolved = "https://prclive1.listenon.in/RadioCity",
-                homepage = "https://www.radiocity.in", favicon = "https://cdn-radiotime-logos.tunein.com/s36411d.png",
-                country = "India", countrycode = "IN", language = "Hindi", tags = "bollywood,music", votes = 4500, bitrate = 128
-            ),
-        )
-        _uiState.update { it.copy(radioStations = demoStations) }
-    }
-
     fun saveCommunityPlaylist(playlist: CommunityPlaylist) {
         viewModelScope.launch {
             playlistRepository.saveCommunityPlaylist(playlist)
@@ -512,13 +307,6 @@ class HomeViewModel @Inject constructor(
         }
     }
 }
-
-data class MusicNews(
-    val title: String,
-    val source: String,
-    val imageUrl: String,
-    val timeAgo: String
-)
 
 data class HomeUiState(
     val welcomeMessage: String = "Welcome back",
@@ -534,11 +322,10 @@ data class HomeUiState(
     val hiphop: List<Song> = emptyList(),
     val electronic: List<Song> = emptyList(),
     val communityPlaylists: List<CommunityPlaylist> = emptyList(),
-    val curatedPlaylists: List<CuratedPlaylist> = emptyList(),
     val trendingArtists: List<Artist> = emptyList(),
-    val languagePlaylists: List<CommunityPlaylist> = emptyList(),
-    val radioStations: List<com.watermelon.domain.model.RadioStation> = emptyList(),
-    val newsItems: List<MusicNews> = emptyList(),
-    val isLoading: Boolean = false
+    val featuredArtists: List<Artist> = emptyList(),
+    val broadcasts: List<Broadcast> = emptyList(),
+    val isLoading: Boolean = false,
+    val isPremium: Boolean = false,
+    val adUnitId: String = "ca-app-pub-2012618948788123/8054753408"
 )
-

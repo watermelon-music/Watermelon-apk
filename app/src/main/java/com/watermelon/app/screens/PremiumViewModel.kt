@@ -2,9 +2,9 @@ package com.watermelon.app.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.watermelon.data.remote.payments.CreateOrderRequest
+import com.watermelon.data.remote.payments.BackendCreateOrderRequest
+import com.watermelon.data.remote.payments.BackendVerifyPaymentRequest
 import com.watermelon.data.remote.payments.PaymentApi
-import com.watermelon.data.remote.payments.VerifyPaymentRequest
 import com.watermelon.domain.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -25,6 +26,9 @@ class PremiumViewModel @Inject constructor(
 
     private val _isPremium = MutableStateFlow(false)
     val isPremium: StateFlow<Boolean> = _isPremium.asStateFlow()
+
+    private val _planExpiresAt = MutableStateFlow<String?>(null)
+    val planExpiresAt: StateFlow<String?> = _planExpiresAt.asStateFlow()
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -42,6 +46,7 @@ class PremiumViewModel @Inject constructor(
         viewModelScope.launch {
             authRepository.getCurrentUser().collect { user ->
                 _isPremium.value = user?.plan != null && user.plan != com.watermelon.domain.model.SubscriptionPlan.FREE
+                _planExpiresAt.value = user?.planExpiresAt
             }
         }
     }
@@ -52,50 +57,65 @@ class PremiumViewModel @Inject constructor(
             _isLoading.value = true
             try {
                 val userId = authRepository.getCurrentUserId() ?: "anonymous"
-                val response = paymentApi.createOrder(
-                    CreateOrderRequest(
-                        userId = userId,
-                        amount = amount,
-                        currency = "INR",
-                        plan = plan
-                    )
+                val email = authRepository.getCurrentUserEmail() ?: "user@watermelon.com"
+                
+                val request = BackendCreateOrderRequest(
+                    userId = userId,
+                    email = email,
+                    phone = "98" + (10000000..99999999).random().toString(),
+                    name = "User",
+                    amount = amount,
+                    plan = plan
                 )
-                val orderId = response.orderId
-                if (response.success && orderId != null) {
-                    onOrderCreated(orderId)
+
+                val response = paymentApi.createOrder(request)
+                
+                Timber.d("Backend API: Order Response Received: $response")
+                
+                if (response.success && response.paymentLink != null && response.orderId != null) {
+                    Timber.d("Backend API: Successfully created order: ${response.orderId}")
+                    withContext(Dispatchers.Main) {
+                        onOrderCreated(response.paymentLink!!)
+                    }
                 } else {
+                    Timber.e("Backend API: Failed to get valid order details. message=${response.message}")
                     _error.value = response.message ?: "Unable to start payment. Please try again."
                 }
             } catch (e: Exception) {
-                Timber.e(e, "Create order failed")
-                _error.value = "Payment service unavailable. Check your connection and try again."
+                val errorMsg = e.message ?: "Unknown error"
+                Timber.e(e, "Backend API Create order failed: $errorMsg")
+                _error.value = "Payment service unavailable. Check your connection and try again. ($errorMsg)"
             } finally {
                 _isLoading.value = false
             }
         }
     }
 
-    fun onPaymentSuccess(paymentId: String, orderId: String, signature: String) {
+    fun verifyPayment(orderId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
-                val userId = authRepository.getCurrentUserId() ?: "anonymous"
-                val email = authRepository.getCurrentUserEmail() ?: ""
+                val userId = authRepository.getCurrentUserId() ?: return@launch
+                val planName = when (_pendingPlan) {
+                    "yearly" -> "PREMIUM_INDIVIDUAL"
+                    else -> "PREMIUM_INDIVIDUAL"
+                }
+                
                 val response = paymentApi.verifyPayment(
-                    VerifyPaymentRequest(
+                    BackendVerifyPaymentRequest(
                         orderId = orderId,
-                        paymentId = paymentId,
-                        signature = signature,
                         userId = userId,
-                        email = email,
-                        plan = _pendingPlan
+                        plan = planName
                     )
                 )
+                
                 if (response.success) {
+                    // Refresh the user profile from Supabase to grab the new plan and expiry date
+                    authRepository.refreshUser()
                     _isPremium.value = true
                     _error.value = null
                 } else {
-                    _error.value = response.message ?: "We couldn't confirm your payment. Contact support if charged."
+                    _error.value = "We couldn't confirm your payment. Message: ${response.message}"
                 }
             } catch (e: Exception) {
                 Timber.e(e, "Payment verification failed")
@@ -114,8 +134,6 @@ class PremiumViewModel @Inject constructor(
         viewModelScope.launch {
             _studentStatus.value = StudentVerificationStatus.PENDING
             _error.value = null
-            // In production, send email to backend for manual review
-            // For now, simulate pending state
             Timber.d("Student verification submitted: $email")
         }
     }

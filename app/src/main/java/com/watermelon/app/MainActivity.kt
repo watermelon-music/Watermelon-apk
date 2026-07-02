@@ -43,9 +43,8 @@ import com.watermelon.core.navigation.Routes
 import com.watermelon.feature.player.MiniPlayer
 import com.watermelon.feature.player.PlayerViewModel
 import com.watermelon.app.screens.PremiumViewModel
-import com.watermelon.app.screens.buildRazorpayOptions
+import com.watermelon.app.ads.AdManager
 import dagger.hilt.android.AndroidEntryPoint
-import com.razorpay.Checkout
 import timber.log.Timber
 
 import android.os.Build
@@ -117,10 +116,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen() // Splash screen API
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        Checkout.preload(applicationContext)
+
+        handlePaymentIntent(intent)
+
+        // Initialize AdManager (for home screen banner ads only — no pop-ups or playback interruption)
+        AdManager.init(applicationContext, authRepository)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -230,6 +232,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    LaunchedEffect(Unit) {
+                        AdManager.adBreakTriggered.collect {
+                            AdManager.showAd(activity) {
+                                playerViewModel.resume()
+                            }
+                        }
+                    }
+
                     val showBottomNav = currentRoute in setOf(
                         Routes.HOME,
                         Routes.RADIO,
@@ -252,8 +262,8 @@ class MainActivity : ComponentActivity() {
                                         (playerState.isRadioStream && playerState.currentTitle.isNotBlank())
                                     AnimatedVisibility(
                                         visible = isSongActive && currentRoute != Routes.PLAYER,
-                                        enter = slideInVertically(initialOffsetY = { it }) + expandVertically() + fadeIn(),
-                                        exit = slideOutVertically(targetOffsetY = { it }) + shrinkVertically() + fadeOut()
+                                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                                     ) {
                                         MiniPlayer(
                                             onClick = { navController.navigate(Routes.PLAYER) },
@@ -281,13 +291,13 @@ class MainActivity : ComponentActivity() {
                         WatermelonNavHost(
                             navController = navController,
                             playerViewModel = playerViewModel,
-                            modifier = Modifier.padding(padding),
+                            modifier = Modifier.fillMaxSize(),
                             startDestination = startDestination,
                             onOnboardingComplete = {
                                 prefs.edit().putBoolean("has_seen_onboarding", true).apply()
                             },
-                            onStartCheckout = { orderId, amount, label ->
-                                startRazorpayCheckout(orderId, amount, label)
+                            onStartCheckout = { orderIdAndSessionId, amount, label ->
+                                startCashfreeCheckout(orderIdAndSessionId)
                             }
                         )
 
@@ -502,44 +512,51 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
+
                     }
                 }
             }
         }
     }
 
-    fun startRazorpayCheckout(orderId: String, amountPaise: Int, planLabel: String) {
+    fun startCashfreeCheckout(paymentLink: String) {
+        Timber.d("Web Checkout: Preparing to start checkout with URL: $paymentLink")
         try {
-            val options = buildRazorpayOptions(orderId, amountPaise, "user@watermelon.app", planLabel)
-            val checkout = Checkout()
-            checkout.open(this, options)
+            val customTabsIntent = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                .setShowTitle(true)
+                .build()
+            customTabsIntent.launchUrl(this, android.net.Uri.parse(paymentLink))
         } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == Checkout.RZP_REQUEST_CODE) {
-            if (data != null) {
-                val paymentId = data.getStringExtra("razorpay_payment_id")
-                val orderId = data.getStringExtra("razorpay_order_id")
-                val signature = data.getStringExtra("razorpay_signature")
-                if (paymentId != null && orderId != null && signature != null) {
-                    premiumViewModel.onPaymentSuccess(paymentId, orderId, signature)
-                } else {
-                    val errorCode = data.getStringExtra("error_code") ?: "0"
-                    val errorMsg = data.getStringExtra("error_description") ?: "Payment error"
-                    Timber.e("Razorpay error: $errorCode - $errorMsg")
-                }
+            Timber.e(e, "Web Checkout: Crash during CustomTabs checkout launch.")
+            // Fallback to browser
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(paymentLink))
+                startActivity(intent)
+            } catch (e2: Exception) {
+                Timber.e(e2, "Web Checkout: Browser fallback also failed.")
             }
         }
     }
 
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         pendingDeepLink = intent?.data
+        handlePaymentIntent(intent)
+    }
+
+    private fun handlePaymentIntent(intent: Intent?) {
+        val action = intent?.action
+        val data = intent?.data
+        if (action == Intent.ACTION_VIEW && data != null) {
+            if (data.scheme == "watermelon" && (data.host == "payment" || data.host == "payment-success")) {
+                val orderId = data.getQueryParameter("order_id")
+                if (orderId != null) {
+                    Timber.d("Web Checkout Callback hit for order: $orderId")
+                    premiumViewModel.verifyPayment(orderId)
+                }
+            }
+        }
     }
 
     private fun checkRemoteConfig() {
@@ -564,29 +581,34 @@ class MainActivity : ComponentActivity() {
     private fun checkBroadcasts() {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
-                val latest = authRepository.fetchLatestActiveBroadcast()
-                if (latest != null) {
+                val broadcasts = authRepository.fetchLatestActiveBroadcasts(6)
+                if (broadcasts.isNotEmpty()) {
                     val prefs = getSharedPreferences("watermelon_prefs", MODE_PRIVATE)
                     val lastBroadcastId = prefs.getLong("last_broadcast_id", -1)
-                    if (latest.id > lastBroadcastId) {
-                        if (latest.message.startsWith("[REFRESH]")) {
-                            cachedSongDao.clearAll()
-                            withContext(Dispatchers.Main) {
-                                recreate()
-                            }
-                        } else {
-                            withContext(Dispatchers.Main) {
-                                showBroadcastNotification(applicationContext, latest.message, latest.sender)
+                    val newBroadcasts = broadcasts.filter { it.id > lastBroadcastId }.sortedBy { it.id }
+                    if (newBroadcasts.isNotEmpty()) {
+                        val maxId = newBroadcasts.maxOf { it.id }
+                        prefs.edit().putLong("last_broadcast_id", maxId).commit()
+
+                        newBroadcasts.forEach { broadcast ->
+                            if (broadcast.message.startsWith("[REFRESH]")) {
+                                cachedSongDao.clearAll()
+                                withContext(Dispatchers.Main) {
+                                    recreate()
+                                }
+                            } else {
+                                withContext(Dispatchers.Main) {
+                                    showBroadcastNotification(applicationContext, broadcast.id.toInt(), broadcast.message, broadcast.sender)
+                                }
                             }
                         }
-                        prefs.edit().putLong("last_broadcast_id", latest.id).apply()
                     }
                 }
             }.onFailure { Timber.e(it, "Failed to check broadcasts") }
         }
     }
 
-    private fun showBroadcastNotification(context: Context, message: String, sender: String = "Watermelon") {
+    private fun showBroadcastNotification(context: Context, notificationId: Int, message: String, sender: String = "Watermelon") {
         val channelId = "watermelon_broadcasts_v2"
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.watermelon_tone}")
@@ -628,7 +650,7 @@ class MainActivity : ComponentActivity() {
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 
-        notificationManager.notify(998, builder.build())
+        notificationManager.notify(notificationId, builder.build())
     }
 
     private fun showUpdateNotification(context: Context, version: String, changelog: String) {

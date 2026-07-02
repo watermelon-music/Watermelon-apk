@@ -205,7 +205,7 @@ fun PlaylistDetailScreen(
             }
 
             // ── Song rows with index ─────────────────────────────
-            itemsIndexed(songs, key = { _, song -> song.songId }) { index, song ->
+            itemsIndexed(songs) { index, song ->
                 PlaylistSongItem(
                     index = index + 1,
                     song = song,

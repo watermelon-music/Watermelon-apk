@@ -15,5 +15,7 @@ data class Artist(
     val subscriberCount: Long = 0,
     val songCount: Int = 0,
     val verified: Boolean = false,
-    val bannerUrl: String? = null
+    val bannerUrl: String? = null,
+    val isFeatured: Boolean = false,
+    val trendingRank: Int? = null
 ) : Parcelable

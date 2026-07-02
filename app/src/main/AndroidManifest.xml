@@ -25,10 +25,20 @@
         android:theme="@style/Theme.Watermelon"
         tools:targetApi="34">
 
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-2012618948788123~3494949497"/>
+
+        <property
+            android:name="android.adservices.AD_SERVICES_CONFIG"
+            android:resource="@xml/gma_ad_services_config"
+            tools:replace="android:resource" />
+
         <activity
             android:name=".MainActivity"
-            android:theme="@style/Theme.Watermelon.Splash"
+            android:theme="@style/Theme.Watermelon"
             android:exported="true"
+            android:launchMode="singleTask"
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
             android:windowSoftInputMode="adjustResize">
@@ -43,6 +53,8 @@
                 <data android:scheme="watermelon" android:host="confirm" />
                 <data android:scheme="watermelon" android:host="reset-password" />
                 <data android:scheme="watermelon" android:host="playlist" android:pathPrefix="/" />
+                <data android:scheme="watermelon" android:host="payment" />
+                <data android:scheme="watermelon" android:host="payment-success" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

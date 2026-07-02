@@ -10,5 +10,6 @@ data class ProfileRow(
     val display_name: String? = null,
     val plan: String? = "FREE",
     val avatar_url: String? = null,
-    val is_banned: Boolean? = false
+    val is_banned: Boolean? = false,
+    val plan_expires_at: String? = null
 )

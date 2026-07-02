@@ -31,6 +31,7 @@ qr = "3.5.2"
 youtubedl-android = "0.18.1"
 androidx-junit = "1.1.5"
 espresso = "3.5.1"
+play-services-ads = "23.0.0"
 
 [libraries]
 # AndroidX Core
@@ -105,6 +106,7 @@ firebase-play-services-auth = { group = "com.google.android.gms", name = "play-s
 
 # Razorpay
 razorpay-checkout = { group = "com.razorpay", name = "checkout", version = "1.6.41" }
+play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "play-services-ads" }
 
 # QR Code
 qr-core = { group = "com.google.zxing", name = "core", version.ref = "qr" }

@@ -127,8 +127,13 @@ dependencies {
     implementation(libs.bundles.firebase)
     implementation(libs.firebase.play.services.auth)
 
-    // Razorpay Checkout
-    implementation(libs.razorpay.checkout)
+    // Razorpay Checkout removed
+
+    // Cashfree Checkout
+    // Removed native SDK in favor of Backend-driven Web Checkout
+
+    // AdMob Ads SDK
+    implementation(libs.play.services.ads)
 
     // Logging
     implementation(libs.timber)

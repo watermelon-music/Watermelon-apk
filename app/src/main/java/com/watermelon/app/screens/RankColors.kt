@@ -2,22 +2,19 @@ package com.watermelon.app.screens
 
 import androidx.compose.ui.graphics.Color
 
-val RankColors = mapOf(
-    "🌱 Seed Listener" to Color(0xFF4CAF50),
-    "🍃 Sprout Wave" to Color(0xFF8BC34A),
-    "🎧 Pulse Rider" to Color(0xFF00BCD4),
-    "🌊 Echo Drift" to Color(0xFF03A9F4),
-    "🎶 Resonance" to Color(0xFF2196F3),
-    "📀 Vinyl Hunter" to Color(0xFF9C27B0),
-    "🎵 Frequency Soul" to Color(0xFF673AB7),
-    "🌌 NovaBeat" to Color(0xFF3F51B5),
-    "💿 Harmonic Flow" to Color(0xFF1A237E),
-    "🔥 Reverb X" to Color(0xFFFF5722),
-    "⚡ Soundrift" to Color(0xFFFF9800),
-    "🌠 Celestia Tone" to Color(0xFFFFC107),
-    "🎼 Wave Architect" to Color(0xFFE91E63),
-    "🌈 Spectrum Lord" to Color(0xFFFF0055),
-    "👑 Eternal Echo" to Color(0xFFFFD700),
-)
-
-fun getRankColor(rank: String?): Color = RankColors[rank] ?: Color.Gray
+fun getLevelColor(level: Int): Color {
+    return when {
+        level in 1..10 -> Color(0xFF7A0000)
+        level in 11..20 -> Color(0xFFA00014)
+        level in 21..30 -> Color(0xFFB0005A)
+        level in 31..40 -> Color(0xFF6A00B8)
+        level in 41..50 -> Color(0xFF4A00FF)
+        level in 51..60 -> Color(0xFF005DFF)
+        level in 61..70 -> Color(0xFF00A8C6)
+        level in 71..80 -> Color(0xFF00C853)
+        level in 81..90 -> Color(0xFF64DD17)
+        level in 91..95 -> Color(0xFFFF6D00)
+        level in 96..99 -> Color(0xFFFFC400)
+        else -> Color(0xFFFFD700)
+    }
+}

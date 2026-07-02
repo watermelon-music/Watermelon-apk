@@ -9,8 +9,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import com.watermelon.core.designsystem.theme.WatermelonRed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -61,7 +63,7 @@ fun LibraryScreen(
     onBackClick: () -> Unit,
     onPlaylistClick: (Playlist) -> Unit,
     onSongClick: (Song, List<Song>) -> Unit,
-    onCreatePlaylist: () -> Unit = {},
+    onCreatePlaylist: () -> Unit,
     onNavigateToPremium: () -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
@@ -135,6 +137,7 @@ fun LibraryScreen(
             downloadedSongs = downloadedSongs,
             onPlaylistClick = onPlaylistClick,
             onSongClick = onSongClick,
+            onCreatePlaylist = { if (canCreate) onCreatePlaylist() else showPaywall = true },
             onDeleteDownload = { viewModel.deleteDownload(it.id) },
             onPlayPlaylist = { playlist -> 
                 // Just map it and trigger the click on the first song to queue the whole playlist
@@ -320,6 +323,7 @@ fun LibraryScreenContent(
     downloadedSongs: List<Song>,
     onPlaylistClick: (Playlist) -> Unit,
     onSongClick: (Song, List<Song>) -> Unit,
+    onCreatePlaylist: () -> Unit,
     onPlayPlaylist: (Playlist) -> Unit,
     onShufflePlaylist: (Playlist) -> Unit,
     onSharePlaylist: (Playlist) -> Unit,
@@ -336,19 +340,41 @@ fun LibraryScreenContent(
             .fillMaxSize()
             .padding(paddingValues)
     ) {
-        TabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { index, title ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { onTabSelected(index) },
-                    icon = {
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(tabs.size) { index ->
+                val isSelected = selectedTab == index
+                val chipColor = if (isSelected) WatermelonRed else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                val contentColor = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(chipColor)
+                        .clickable { onTabSelected(index) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
                             imageVector = tabIcons[index],
-                            contentDescription = title,
-                            modifier = Modifier.size(20.dp)
+                            contentDescription = tabs[index],
+                            modifier = Modifier.size(16.dp),
+                            tint = contentColor
+                        )
+                        Text(
+                            text = tabs[index],
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = contentColor
                         )
                     }
-                )
+                }
             }
         }
 
@@ -369,6 +395,7 @@ fun LibraryScreenContent(
                 onEditPlaylist = onEditPlaylist,
                 onShowQr = onShowQr,
                 onDeletePlaylist = onDeletePlaylist,
+                onCreatePlaylist = onCreatePlaylist,
                 modifier = Modifier.fillMaxSize()
             )
             1 -> SongList(
@@ -401,6 +428,7 @@ private fun PlaylistList(
     onEditPlaylist: (Playlist) -> Unit,
     onShowQr: (Playlist) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
+    onCreatePlaylist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (playlists.isEmpty()) {
@@ -424,6 +452,15 @@ private fun PlaylistList(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = onCreatePlaylist,
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Create Playlist")
+                }
             }
         }
     } else {
@@ -433,7 +470,7 @@ private fun PlaylistList(
             verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
             horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
         ) {
-            gridItemsIndexed(playlists, key = { _, pl -> pl.id }) { index, playlist ->
+            gridItemsIndexed(playlists) { index, playlist ->
                 var menuExpanded by remember { mutableStateOf(false) }
 
                 // Alternating watermelon gradient backgrounds
@@ -535,6 +572,9 @@ private fun PlaylistList(
                     }
                 }
             }
+            item {
+                LibraryAdCard("ca-app-pub-2012618948788123/8054753408")
+            }
         }
     }
 }
@@ -613,7 +653,7 @@ private fun SongList(
             modifier = modifier.padding(horizontal = adaptiveHorizontalPadding()),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            items(songs, key = { it.id }) { song ->
+            items(songs) { song ->
                 SongListItem(
                     song = song,
                     onClick = { onSongClick(song) }
@@ -688,7 +728,7 @@ private fun FeedContent(
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
             }
-            items(recentlyPlayed, key = { it.id }) { song ->
+            items(recentlyPlayed) { song ->
                 SongListItem(
                     song = song,
                     onClick = { onSongClick(song) }
@@ -735,8 +775,7 @@ private fun DownloadsPlaceholder(
             horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
         ) {
             gridItems(
-                items = downloadedSongs,
-                key = { it.id }
+                items = downloadedSongs
             ) { song ->
                 Card(
                     modifier = Modifier
@@ -844,5 +883,74 @@ private fun generateQrBitmap(content: String, size: Int = 512): android.graphics
         bitmap
     } catch (e: Exception) {
         null
+    }
+}
+@Composable
+fun LibraryAdCard(adUnitId: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var nativeAdState by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.google.android.gms.ads.nativead.NativeAd?>(null) }
+    var adFailed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(adUnitId) {
+        if (adFailed) return@LaunchedEffect
+        val adOptions = com.google.android.gms.ads.nativead.NativeAdOptions.Builder().build()
+        val adLoader = com.google.android.gms.ads.AdLoader.Builder(context, adUnitId)
+            .forNativeAd { nativeAd ->
+                nativeAdState = nativeAd
+            }
+            .withAdListener(object : com.google.android.gms.ads.AdListener() {
+                override fun onAdFailedToLoad(error: com.google.android.gms.ads.LoadAdError) {
+                    adFailed = true
+                }
+            })
+            .withNativeAdOptions(adOptions)
+            .build()
+        adLoader.loadAd(com.google.android.gms.ads.AdRequest.Builder().build())
+    }
+
+    androidx.compose.runtime.DisposableEffect(nativeAdState) {
+        onDispose {
+            nativeAdState?.destroy()
+        }
+    }
+
+    if (nativeAdState != null) {
+        Card(
+            modifier = Modifier.fillMaxWidth().height(80.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1C)),
+            elevation = CardDefaults.cardElevation(3.dp)
+        ) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    val nativeAdView = android.view.LayoutInflater.from(ctx).inflate(
+                        ctx.resources.getIdentifier("native_ad_playlist_shape", "layout", ctx.packageName),
+                        null
+                    ) as com.google.android.gms.ads.nativead.NativeAdView
+                    
+                    nativeAdView.headlineView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_headline", "id", ctx.packageName))
+                    nativeAdView.advertiserView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_advertiser", "id", ctx.packageName))
+                    nativeAdView.iconView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_app_icon", "id", ctx.packageName))
+                    
+                    (nativeAdView.headlineView as android.widget.TextView).text = nativeAdState!!.headline
+                    if (nativeAdState!!.advertiser == null) {
+                        nativeAdView.advertiserView?.visibility = android.view.View.INVISIBLE
+                    } else {
+                        nativeAdView.advertiserView?.visibility = android.view.View.VISIBLE
+                        (nativeAdView.advertiserView as android.widget.TextView).text = nativeAdState!!.advertiser
+                    }
+                    
+                    if (nativeAdState!!.icon == null) {
+                        nativeAdView.iconView?.visibility = android.view.View.INVISIBLE
+                    } else {
+                        (nativeAdView.iconView as android.widget.ImageView).setImageDrawable(nativeAdState!!.icon?.drawable)
+                        nativeAdView.iconView?.visibility = android.view.View.VISIBLE
+                    }
+                    nativeAdView.setNativeAd(nativeAdState!!)
+                    nativeAdView
+                },
+                modifier = Modifier.fillMaxWidth().height(64.dp)
+            )
+        }
     }
 }

@@ -56,6 +56,9 @@ dependencies {
     // Timber
     implementation(libs.timber)
 
+    // AdMob Ads SDK
+    implementation(libs.play.services.ads)
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

@@ -2,7 +2,6 @@ package com.watermelon.app.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.watermelon.domain.model.AchievementBadge
 import com.watermelon.domain.model.ProfileStats
 import com.watermelon.domain.model.User
 import com.watermelon.domain.repository.AuthRepository
@@ -34,19 +33,22 @@ class ProfileViewModel @Inject constructor(
     private val _profileStats = MutableStateFlow<ProfileStats?>(null)
     val profileStats: StateFlow<ProfileStats?> = _profileStats.asStateFlow()
 
-    private val _achievements = MutableStateFlow<List<AchievementBadge>>(emptyList())
-    val achievements: StateFlow<List<AchievementBadge>> = _achievements.asStateFlow()
-
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     private val _editState = MutableStateFlow(EditState())
     val editState: StateFlow<EditState> = _editState.asStateFlow()
 
+    private val _isLoggedOut = MutableStateFlow(false)
+    val isLoggedOut: StateFlow<Boolean> = _isLoggedOut.asStateFlow()
+
     init {
+        refresh()
+    }
+
+    fun refresh() {
         loadUser()
         loadProfileStats()
-        loadAchievements()
     }
 
     private fun loadUser() {
@@ -54,6 +56,16 @@ class ProfileViewModel @Inject constructor(
             .onEach { user ->
                 _user.value = user
                 _isPremium.value = user?.plan?.name == "PREMIUM"
+                // Pre-populate edit state whenever user data loads
+                if (_editState.value.displayName.isBlank()) {
+                    _editState.update {
+                        it.copy(
+                            displayName = user?.displayName ?: "",
+                            username = user?.username ?: "",
+                            avatarUrl = user?.avatarUrl ?: ""
+                        )
+                    }
+                }
             }
             .catch { e -> Timber.e(e, "getCurrentUser flow error") }
             .launchIn(viewModelScope)
@@ -72,22 +84,14 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
-    private fun loadAchievements() {
-        viewModelScope.launch {
-            val result = runCatching { profileStatsRepository.getAchievements().getOrThrow() }
-            result.onSuccess { _achievements.value = it }
-                .onFailure { Timber.e(it, "Achievements fetch failed") }
-        }
-    }
-
     fun toggleEdit() {
         val current = _user.value
         _editState.update {
             it.copy(
                 isEditing = !it.isEditing,
-                displayName = current?.displayName ?: "",
-                username = current?.username ?: "",
-                avatarUrl = current?.avatarUrl ?: ""
+                displayName = current?.displayName ?: it.displayName,
+                username = current?.username ?: it.username,
+                avatarUrl = current?.avatarUrl ?: it.avatarUrl
             )
         }
     }
@@ -141,6 +145,14 @@ class ProfileViewModel @Inject constructor(
         _editState.update { it.copy(avatarUrl = url) }
     }
 
+    /**
+     * Fetches the Google profile photo URL from Firebase Auth.
+     * Returns the actual Gmail display picture if user signed in with Google.
+     */
+    fun getGooglePhotoUrl(): String? {
+        return authRepository.getGoogleAvatarUrlSync()
+    }
+
     fun clearEditError() {
         _editState.update { it.copy(error = null) }
     }
@@ -148,12 +160,20 @@ class ProfileViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             authRepository.signOut()
+            _isLoggedOut.value = true
+        }
+    }
+
+    fun deleteAccount() {
+        viewModelScope.launch {
+            authRepository.deleteAccount()
+            _isLoggedOut.value = true
         }
     }
 
     fun calculateLevelProgress(xpTotal: Long, level: Int): Float {
-        val currentLevelBase = (level * level * 100).toLong()
-        val nextLevelBase = ((level + 1) * (level + 1) * 100).toLong()
+        val currentLevelBase = if (level <= 1) 0L else (level.toLong() * level.toLong() * 100L)
+        val nextLevelBase = ((level + 1).toLong() * (level + 1).toLong() * 100L)
         val xpIntoLevel = xpTotal - currentLevelBase
         val xpNeeded = nextLevelBase - currentLevelBase
         return if (xpNeeded > 0) (xpIntoLevel.toFloat() / xpNeeded.toFloat()).coerceIn(0f, 1f) else 1f

@@ -43,9 +43,19 @@ class AuthRepositoryImpl @Inject constructor(
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    override val isPremium: Flow<Boolean>
+        get() = getCurrentUser().map { user -> user?.plan != null && user.plan != SubscriptionPlan.FREE }
+
+
     private val refreshTrigger = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(replay = 1).apply {
         tryEmit(Unit)
     }
+
+    private val KEY_PLAN = "key_plan"
+    private val KEY_USER_ID = "key_user_id"
+    private val KEY_USERNAME = "key_username"
+    private val KEY_DISPLAY_NAME = "key_display_name"
+    private val KEY_AVATAR_URL = "key_avatar_url"
 
     override suspend fun signUp(username: String, email: String, password: String): Result<Unit> = runCatching {
         client.auth.signUpWith(Email) {
@@ -286,6 +296,23 @@ class AuthRepositoryImpl @Inject constructor(
             when (status) {
                 is SessionStatus.Authenticated -> {
                     val supaUser = status.session.user ?: return@combine null
+                    
+                    // 1. Emit cached profile instantly if available
+                    val cachedPlan = prefs.getString(KEY_PLAN, null)
+                    if (cachedPlan != null) {
+                        val cachedUser = User(
+                            id = prefs.getString(KEY_USER_ID, supaUser.id) ?: supaUser.id,
+                            email = supaUser.email ?: "",
+                            username = prefs.getString(KEY_USERNAME, "User") ?: "User",
+                            displayName = prefs.getString(KEY_DISPLAY_NAME, "User") ?: "User",
+                            avatarUrl = prefs.getString(KEY_AVATAR_URL, null),
+                            plan = runCatching { SubscriptionPlan.valueOf(cachedPlan) }.getOrDefault(SubscriptionPlan.FREE),
+                            planExpiresAt = null // we'll rely on backend refresh for accurate expiry
+                        )
+                        // This will emit fast and remove splash screen blocking
+                    }
+
+                    // 2. Fetch fresh profile from Supabase
                     val profile = runCatching {
                         client.postgrest.from("profiles")
                             .select { filter { eq("id", supaUser.id) } }
@@ -298,27 +325,31 @@ class AuthRepositoryImpl @Inject constructor(
                         return@combine null
                     }
 
+                    val plan = runCatching {
+                        SubscriptionPlan.valueOf(profile?.plan ?: "FREE")
+                    }.getOrDefault(SubscriptionPlan.FREE)
+
                     val googleAvatar = supaUser.userMetadata?.get("avatar_url")?.jsonPrimitive?.contentOrNull
                         ?: supaUser.userMetadata?.get("picture")?.jsonPrimitive?.contentOrNull
                     val googleName = supaUser.userMetadata?.get("full_name")?.jsonPrimitive?.contentOrNull
                         ?: supaUser.userMetadata?.get("name")?.jsonPrimitive?.contentOrNull
 
-                    User(
+                    // 3. Update Cache
+                    prefs.edit()
+                        .putString(KEY_PLAN, plan.name)
+                        .putString(KEY_USER_ID, supaUser.id)
+                        .putString(KEY_USERNAME, profile?.username ?: "User")
+                        .putString(KEY_DISPLAY_NAME, profile?.display_name ?: profile?.username ?: "User")
+                        .putString(KEY_AVATAR_URL, profile?.avatar_url)
+                        .apply()
+
+                    return@combine User(
                         id = supaUser.id,
                         email = supaUser.email ?: "",
-                        username = profile?.username
-                            ?: supaUser.email?.substringBefore("@")
-                            ?: "User",
-                        displayName = profile?.display_name
-                            ?: googleName
-                            ?: supaUser.email?.substringBefore("@")
-                            ?: "User",
-                        avatarUrl = profile?.avatar_url?.takeIf { it.isNotBlank() }
-                            ?: googleAvatar?.takeIf { it.isNotBlank() }
-                            ?: "https://api.dicebear.com/10.x/toon-head/svg?seed=${profile?.username ?: supaUser.email ?: supaUser.id}",
-                        plan = runCatching {
-                            SubscriptionPlan.valueOf(profile?.plan ?: "FREE")
-                        }.getOrDefault(SubscriptionPlan.FREE),
+                        username = profile?.username ?: "User",
+                        displayName = profile?.display_name ?: profile?.username ?: "User",
+                        avatarUrl = profile?.avatar_url,
+                        plan = plan,
                         planExpiresAt = profile?.plan_expires_at
                     )
                 }

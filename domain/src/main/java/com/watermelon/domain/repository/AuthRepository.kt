@@ -18,6 +18,7 @@ interface AuthRepository {
     suspend fun updateUserPlan(plan: String): Result<Unit>
     fun isAuthenticated(): Flow<Boolean>
     fun getCurrentUser(): Flow<User?>
+    val isPremium: Flow<Boolean>
     suspend fun getCurrentUserId(): String?
     suspend fun getCurrentUserEmail(): String?
     suspend fun getCurrentAccessToken(): String?

@@ -33,6 +33,9 @@ class PremiumViewModel @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _pendingOrderId = MutableStateFlow<String?>(null)
+    val pendingOrderId: StateFlow<String?> = _pendingOrderId.asStateFlow()
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -74,6 +77,7 @@ class PremiumViewModel @Inject constructor(
                 
                 if (response.success && response.paymentLink != null && response.orderId != null) {
                     Timber.d("Backend API: Successfully created order: ${response.orderId}")
+                    _pendingOrderId.value = response.orderId
                     withContext(Dispatchers.Main) {
                         onOrderCreated(response.paymentLink!!)
                     }
@@ -114,6 +118,7 @@ class PremiumViewModel @Inject constructor(
                     authRepository.refreshUser()
                     _isPremium.value = true
                     _error.value = null
+                    _pendingOrderId.value = null
                 } else {
                     _error.value = "We couldn't confirm your payment. Message: ${response.message}"
                 }

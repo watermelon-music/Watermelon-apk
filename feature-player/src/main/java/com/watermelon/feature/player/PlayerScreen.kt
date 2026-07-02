@@ -522,12 +522,13 @@ fun PlayerScreen(
                     }
                 }
 
-                // Temporary Now Playing Banner Ad (8 seconds display per song)
-                PlayerBannerAd(
-                    isPremium = state.isPremium,
-                    adUnitId = state.adUnitId,
-                    songId = state.currentSongId
-                )
+                if (!state.isPremium) {
+                    PlayerBannerAd(
+                        isPremium = state.isPremium,
+                        adUnitId = state.adUnitId,
+                        songId = state.currentSongId
+                    )
+                }
 
 
 

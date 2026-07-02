@@ -148,8 +148,20 @@ class MainActivity : ComponentActivity() {
         }
 
         val prefs = getSharedPreferences("watermelon_prefs", MODE_PRIVATE)
+        val authPrefs = getSharedPreferences("watermelon_auth", MODE_PRIVATE)
         val hasSeenOnboarding = prefs.getBoolean("has_seen_onboarding", false)
-        val startDestination = if (hasSeenOnboarding) Routes.SPLASH else Routes.ONBOARDING
+        val isLoggedIn = authPrefs.getBoolean("is_logged_in", false)
+        val isEmailVerified = authPrefs.getBoolean("auth_email_verified", false)
+
+        val startDestination = if (!hasSeenOnboarding) {
+            Routes.ONBOARDING
+        } else if (isLoggedIn && isEmailVerified) {
+            Routes.HOME
+        } else if (isLoggedIn) {
+            Routes.VERIFY_EMAIL
+        } else {
+            Routes.LOGIN
+        }
         pendingDeepLink = intent?.data
 
         setContent {

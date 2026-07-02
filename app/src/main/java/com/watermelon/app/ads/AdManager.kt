@@ -46,6 +46,8 @@ object AdManager {
                 Timber.d("AdManager: Premium status = $isPremium")
                 if (!isPremium) {
                     loadAd(context)
+                } else {
+                    rewardedAd = null // Destroy ad and free memory
                 }
             }
         }

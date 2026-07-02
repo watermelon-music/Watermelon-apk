@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -69,20 +70,6 @@ fun PremiumScreen(
     val planExpiresAt by viewModel.planExpiresAt.collectAsState()
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Watermelon Premium",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    titleContentColor = PremiumRed
-                )
-            )
-        },
         containerColor = PremiumBlack
     ) { padding ->
         Box(
@@ -90,12 +77,44 @@ fun PremiumScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            AnimatedRedGlowBackground()
+            // New Watermelon Sky Background
+            coil.compose.AsyncImage(
+                model = "https://lh3.googleusercontent.com/aida-public/AB6AXuDV1fl35BqPJLlVDNktYqyjZUS3W0aVyrMLky79o_w01oLBjQ7zy_ipfyVAp1vUGxFACa0uSv4KRkbfc4U7Ww13woh8htI3pkaRJnNg3qsp9gDBbsMhgoujUb35PlLKVXHc_9YSkNzG-1C0FusrJNBFgrzS4FWvVcNX1mcO0mXPLcsQy_kepX193OwxxfWjs5Zm84zLwsTMI9C8WzEgMKY1y7Lfh800fr4rKDKopYQwQruu4Kg5CRxBqzh5cPZlZRRto58",
+                contentDescription = "Background",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+            
+            // Subtle overlay to ensure text contrast if they are not active
+            if (!isPremium) {
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)))
+                AnimatedRedGlowBackground()
+            }
 
-            if (isPremium) {
-                PremiumActiveContent(planExpiresAt)
-            } else {
-                SubscriptionPlansContent(viewModel, onStartCheckout)
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header Branding
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 80.dp, bottom = 64.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Watermelon",
+                        color = PremiumRed,
+                        style = MaterialTheme.typography.displayMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            shadow = androidx.compose.ui.graphics.Shadow(
+                                color = PremiumRed.copy(alpha = 0.5f),
+                                blurRadius = 30f
+                            )
+                        )
+                    )
+                }
+
+                if (isPremium) {
+                    PremiumActiveContent(planExpiresAt)
+                } else {
+                    SubscriptionPlansContent(viewModel, onStartCheckout)
+                }
             }
         }
     }
@@ -108,6 +127,7 @@ private fun SubscriptionPlansContent(
 ) {
     val error by viewModel.error.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val pendingOrderId by viewModel.pendingOrderId.collectAsState()
     val scrollState = rememberScrollState()
 
     Column(
@@ -117,30 +137,20 @@ private fun SubscriptionPlansContent(
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(24.dp))
-        Box(
-            modifier = Modifier
-                .size(100.dp)
-                .background(Brush.radialGradient(
-                    colors = listOf(PremiumRed.copy(alpha = 0.2f), Color.Transparent)
-                ), shape = CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            PulsingPremiumIcon()
-        }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = "Upgrade to Premium",
-            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
             color = Color.White,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Enjoy ad-free, unlimited high fidelity music.\nUnlock all features immediately.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White.copy(alpha = 0.7f),
-            textAlign = TextAlign.Center
+            text = "Enjoy ad-free, unlimited high fidelity music. Unlock all premium features immediately.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.9f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 16.dp)
         )
         
         if (error != null) {
@@ -169,163 +179,258 @@ private fun SubscriptionPlansContent(
             }
         }
         
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Yearly Plan Card (Highlighted)
-        PlanCard(
-            title = "Yearly Plan",
-            price = "₹199",
-            duration = "/ year",
-            features = listOf(
-                "All premium features",
-                "Cheapest long-term plan",
-                "Full ad-free experience",
-                "Save 42% annually"
-            ),
-            isPopular = true,
-            isLoading = isLoading,
-            onSelect = {
-                viewModel.createOrder("yearly", 199) { orderId ->
-                    onStartCheckout(orderId, 199, "Yearly Plan")
+        if (pendingOrderId != null) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "Did you complete the payment?",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { viewModel.verifyPayment(pendingOrderId!!) },
+                        colors = ButtonDefaults.buttonColors(containerColor = PremiumRed),
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isLoading
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Verify My Payment", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
-        )
+        }
+        
+        Spacer(modifier = Modifier.height(48.dp))
+
+        // Yearly Plan (Primary)
+        YearlyPlanCard(isLoading) {
+            viewModel.createOrder("yearly", 199) { orderId ->
+                onStartCheckout(orderId, 199, "Yearly Plan")
+            }
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Monthly Plan Card
-        PlanCard(
-            title = "Monthly Plan",
-            price = "₹29",
-            duration = "/ month",
-            features = listOf(
-                "Completely ad-free",
-                "Unlimited playlists & blends",
-                "Smooth uninterrupted playback",
-                "Better profile effects"
-            ),
-            isPopular = false,
-            isLoading = isLoading,
-            onSelect = {
-                viewModel.createOrder("monthly", 29) { orderId ->
-                    onStartCheckout(orderId, 29, "Monthly Plan")
-                }
+        // Monthly Plan
+        MonthlyPlanCard(isLoading) {
+            viewModel.createOrder("monthly", 29) { orderId ->
+                onStartCheckout(orderId, 29, "Monthly Plan")
             }
-        )
-        Spacer(modifier = Modifier.height(40.dp))
+        }
+        
+        Spacer(modifier = Modifier.height(64.dp))
     }
 }
 
 @Composable
-private fun PlanCard(
-    title: String,
-    price: String,
-    duration: String,
-    features: List<String>,
-    isPopular: Boolean,
-    isLoading: Boolean,
-    onSelect: () -> Unit
-) {
+private fun YearlyPlanCard(isLoading: Boolean, onSelect: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                width = if (isPopular) 2.dp else 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = if (isPopular) listOf(PremiumRed, PremiumRedDark) else listOf(Color.White.copy(alpha = 0.2f), Color.Transparent)
-                ),
-                shape = RoundedCornerShape(24.dp)
+                width = 2.dp,
+                color = PremiumRed,
+                shape = RoundedCornerShape(16.dp)
             ),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = PremiumDarkSurface.copy(alpha = 0.7f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isPopular) 16.dp else 0.dp)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0x1A1010).copy(alpha = 0.85f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(32.dp)
-        ) {
-            if (isPopular) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Brush.horizontalGradient(listOf(PremiumRed, PremiumRedDark)))
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            // Badge
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(RoundedCornerShape(50))
+                    .background(PremiumRed)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "BEST VALUE",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+            }
+
+            Column {
+                Text(
+                    text = "Yearly Plan",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = "BEST VALUE",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
+                        text = "₹199",
+                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White
+                    )
+                    Text(
+                        text = " / year",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(bottom = 4.dp, start = 6.dp)
                     )
                 }
+                
                 Spacer(modifier = Modifier.height(16.dp))
+                
+                val features = listOf(
+                    "Ad-free experience",
+                    "Unlimited playlists",
+                    "Offline playback"
+                )
+                
+                features.forEach { feature ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Included",
+                            tint = PremiumRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = feature,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White
+                        )
+                    }
+                }
+                
+                Spacer(modifier = Modifier.height(24.dp))
+                
+                Button(
+                    onClick = onSelect,
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PremiumRed,
+                        disabledContainerColor = PremiumRed.copy(alpha = 0.5f)
+                    )
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Get Yearly Plan",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = Color.Black
+                            )
+                        }
+                    }
+                }
             }
-            
+        }
+    }
+}
+
+@Composable
+private fun MonthlyPlanCard(isLoading: Boolean, onSelect: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.1f),
+                shape = RoundedCornerShape(16.dp)
+            ),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0x1A1010).copy(alpha = 0.85f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp)
+        ) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                text = "Monthly Plan",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = Color.White
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = price,
-                    style = MaterialTheme.typography.displayMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = PremiumRed
+                    text = "₹29",
+                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    color = Color.White
                 )
                 Text(
-                    text = duration,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(bottom = 8.dp, start = 8.dp)
+                    text = " / month",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(bottom = 4.dp, start = 6.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            val features = listOf(
+                "Completely ad-free",
+                "Unlimited skips"
+            )
             
             features.forEach { feature ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(vertical = 6.dp)
+                    modifier = Modifier.padding(vertical = 4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.CheckCircle,
+                        imageVector = Icons.Default.CheckCircle, // using filled as fallback for check
                         contentDescription = "Included",
-                        tint = PremiumRed,
-                        modifier = Modifier.size(24.dp)
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = feature,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.9f)
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White
                     )
                 }
             }
             
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
             
             Button(
                 onClick = onSelect,
                 enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(28.dp),
+                    .height(48.dp)
+                    .border(1.dp, PremiumRed.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isPopular) PremiumRed else Color.White.copy(alpha = 0.1f),
-                    disabledContainerColor = if (isPopular) PremiumRed.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.05f)
+                    containerColor = Color.Transparent,
+                    disabledContainerColor = Color.Transparent
                 )
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(color = PremiumRed, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
                     Text(
-                        text = "Get $title",
+                        text = "Start Monthly Plan",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = Color.White
+                        fontSize = 14.sp,
+                        color = PremiumRed
                     )
                 }
             }
@@ -335,10 +440,8 @@ private fun PlanCard(
 
 @Composable
 private fun PremiumActiveContent(planExpiresAt: String?) {
-    // Format the date if available
     val dateDisplay = try {
         if (planExpiresAt != null) {
-            // Very simple fallback formatting for ISO string if full date formatting is complex
             val parts = planExpiresAt.split("T")[0].split("-")
             if (parts.size == 3) {
                 val year = parts[0]
@@ -347,60 +450,120 @@ private fun PremiumActiveContent(planExpiresAt: String?) {
                 val months = listOf("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
                 val month = months.getOrNull(monthStr.toIntOrNull() ?: 0) ?: monthStr
                 "$month $day, $year"
-            } else {
-                planExpiresAt.split("T")[0]
-            }
-        } else {
-            "Unknown Date"
-        }
-    } catch (e: Exception) {
-        planExpiresAt?.split("T")?.get(0) ?: "Unknown Date"
-    }
+            } else planExpiresAt.split("T")[0]
+        } else "Unknown Date"
+    } catch (e: Exception) { planExpiresAt?.split("T")?.get(0) ?: "Unknown Date" }
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        PulsingPremiumIcon()
-        Spacer(modifier = Modifier.height(40.dp))
-        Text(
-            text = "You are Premium!",
-            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = PremiumRed
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "Thank you for subscribing to Watermelon Premium. Enjoy an ad-free, high definition listening experience.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White.copy(alpha = 0.8f),
-            textAlign = TextAlign.Center,
-            lineHeight = 26.sp
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Text(
-            text = "Your subscription is valid until:\n$dateDisplay",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = Color.White.copy(alpha = 0.6f),
-            textAlign = TextAlign.Center,
-            lineHeight = 24.sp
-        )
-        Spacer(modifier = Modifier.height(48.dp))
+        // Premium Icon container
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(40.dp))
-                .background(Brush.horizontalGradient(listOf(PremiumRed, PremiumRedDark)))
-                .padding(horizontal = 32.dp, vertical = 16.dp)
+                .size(112.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.4f))
+                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                .blur(10.dp)
+        )
+        Box(
+            modifier = Modifier
+                .offset(y = (-112).dp)
+                .size(112.dp)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
-                Text("Membership Active", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-            }
+            coil.compose.AsyncImage(
+                model = "https://lh3.googleusercontent.com/aida-public/AB6AXuCGQyGSkYknJoT1DqQLeP7NaeqEgjOpFmJthGto6WxuHOfoOZfSvl6g70hXiyI3wo5Kt0tJD4kYd3bzR1iYJBRollYUUVp_mpzlU-KmFzadSstoAYLfwAyS8O8_1Vml66yQs1WGL7JyNuVbAnpeY0w58B65bFtfp2o7R5WhT-zC5Bh3Jvcr3kWoVfhNcMAJjm5LT5HVAP-IqFgPqhvQuzrjCsn8CQ8U6ynyaOxct4cd5Nl-kAAzo77y2JOICkOFmsEcQJU",
+                contentDescription = "Logo",
+                modifier = Modifier.size(64.dp)
+            )
+        }
+        
+        Spacer(modifier = Modifier.height(32.dp))
+
+        // Status Pill
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.6f))
+                .border(1.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(50))
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val infinite = rememberInfiniteTransition()
+            val alpha by infinite.animateFloat(
+                initialValue = 0.4f,
+                targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    animation = tween(1000, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                )
+            )
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFF34647).copy(alpha = alpha))
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "PREMIUM ACTIVE",
+                color = Color(0xFF1A1A1C),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Access Unlocked",
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+            color = Color(0xFF1A1A1C),
+            letterSpacing = (-0.5).sp
+        )
+        
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            text = "Welcome to the elite circle. Your high-fidelity, ad-free listening experience is ready.",
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = Color(0xFF333333),
+            textAlign = TextAlign.Center,
+            lineHeight = 24.sp,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+
+        Spacer(modifier = Modifier.height(32.dp))
+
+        // Details Section
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1A1A1C).copy(alpha = 0.1f)))
+            Spacer(modifier = Modifier.height(32.dp))
+            Text(
+                text = "NEXT RENEWAL",
+                color = Color(0xFF1A1A1C).copy(alpha = 0.6f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = dateDisplay,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = Color(0xFF1A1A1C),
+                letterSpacing = 0.5.sp
+            )
         }
     }
 }

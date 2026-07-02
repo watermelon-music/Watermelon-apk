@@ -75,6 +75,8 @@ fun LibraryScreen(
     val canCreate by viewModel.canCreatePlaylist.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val createMessage by viewModel.createMessage.collectAsStateWithLifecycle()
+    val userPlan by viewModel.userPlan.collectAsStateWithLifecycle()
+    val isPremium = userPlan != com.watermelon.domain.model.SubscriptionPlan.FREE
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPaywall by rememberSaveable { mutableStateOf(false) }
@@ -130,6 +132,7 @@ fun LibraryScreen(
         LibraryScreenContent(
             paddingValues = paddingValues,
             selectedTab = selectedTab,
+            isPremium = isPremium,
             isLoading = isLoading,
             playlists = playlists,
             favorites = favorites,
@@ -316,6 +319,7 @@ fun LibraryScreen(
 fun LibraryScreenContent(
     paddingValues: PaddingValues,
     selectedTab: Int,
+    isPremium: Boolean,
     isLoading: Boolean,
     playlists: List<Playlist>,
     favorites: List<Song>,
@@ -388,6 +392,7 @@ fun LibraryScreenContent(
                 }
             } else PlaylistList(
                 playlists = playlists,
+                isPremium = isPremium,
                 onPlaylistClick = onPlaylistClick,
                 onPlayPlaylist = onPlayPlaylist,
                 onShufflePlaylist = onShufflePlaylist,
@@ -421,6 +426,7 @@ fun LibraryScreenContent(
 @Composable
 private fun PlaylistList(
     playlists: List<Playlist>,
+    isPremium: Boolean,
     onPlaylistClick: (Playlist) -> Unit,
     onPlayPlaylist: (Playlist) -> Unit,
     onShufflePlaylist: (Playlist) -> Unit,
@@ -573,7 +579,9 @@ private fun PlaylistList(
                 }
             }
             item {
-                LibraryAdCard("ca-app-pub-2012618948788123/8054753408")
+                if (!isPremium) {
+                    LibraryAdCard("ca-app-pub-2012618948788123/8054753408")
+                }
             }
         }
     }

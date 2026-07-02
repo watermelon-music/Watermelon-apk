@@ -340,7 +340,7 @@ Want full control? You can self-host the entire Watermelon stack:
 
 1. **Backend** — Deploy `watermelon-api` to Render, Railway, or any VPS.
 2. **Database** — Use [Supabase](https://supabase.com/) (cloud) or [self-host](https://supabase.com/docs/guides/self-hosting).
-3. **Payments** — Configure Razorpay keys for premium subscriptions (optional).
+3. **Payments** - Configure Cashfree keys for premium subscriptions (optional).
 4. **App** — Point the Android app to your self-hosted API by updating the base URL.
 
 See the full [Self-Hosting Guide](https://watermelon-web.onrender.com/docs/self-hosting).

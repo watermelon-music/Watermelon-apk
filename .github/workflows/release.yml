@@ -115,6 +115,7 @@ jobs:
           git push origin "v$VERSION"
           
           # Create GitHub release and upload the release APK
-          gh release create "v$VERSION" app/build/outputs/apk/release/app-release.apk \
+          # We use a wildcard in case the APK is named app-release-unsigned.apk due to missing keystores in CI
+          gh release create "v$VERSION" app/build/outputs/apk/release/*.apk \
             --title "Release v$VERSION" \
             --notes "$MSG"

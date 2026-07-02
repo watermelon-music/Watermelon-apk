@@ -243,12 +243,18 @@ class PlaybackService : MediaSessionService() {
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channelId = PLAYBACK_CHANNEL_ID
+            val soundUri = android.net.Uri.parse("android.resource://${packageName}/${R.raw.cutted_eat_minecraft}")
             val channel = NotificationChannel(
-                PLAYBACK_CHANNEL_ID,
+                channelId,
                 "Media playback",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                setSound(null, null)
+                val audioAttributes = android.media.AudioAttributes.Builder()
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .build()
+                setSound(soundUri, audioAttributes)
                 enableLights(false)
                 enableVibration(false)
             }
@@ -323,7 +329,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
-        private const val PLAYBACK_CHANNEL_ID = "watermelon_playback_channel"
+        private const val PLAYBACK_CHANNEL_ID = "watermelon_playback_channel_v4"
         private const val NOTIFICATION_ID = 1
         private const val AD_BREAK_NOTIFICATION_ID = 2
     }

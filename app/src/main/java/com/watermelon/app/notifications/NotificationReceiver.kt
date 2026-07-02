@@ -48,9 +48,9 @@ class NotificationReceiver : BroadcastReceiver() {
                 val user = runCatching { authRepository.refreshUser() }.getOrNull()
                 val name = user?.displayName ?: user?.username
 
-                val channelId = "watermelon_engagement_v2"
+                val channelId = "watermelon_engagement_v4"
                 val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.watermelon_tone}")
+                val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.cutted_eat_minecraft}")
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val channelName = "Daily Recommendations"
@@ -128,9 +128,9 @@ class NotificationReceiver : BroadcastReceiver() {
     }
 
     private fun showBroadcastNotification(context: Context, notificationId: Int, message: String, sender: String = "Watermelon") {
-        val channelId = "watermelon_broadcasts_v3"
+        val channelId = "watermelon_broadcasts_v4"
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.watermelon_tone}")
+        val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.cutted_eat_minecraft}")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val name = "App Announcements"

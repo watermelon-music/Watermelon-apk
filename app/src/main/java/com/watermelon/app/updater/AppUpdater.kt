@@ -19,7 +19,7 @@ import java.net.URL
 import kotlin.coroutines.coroutineContext
 
 object AppUpdater {
-    private const val RELEASES_API = "https://api.github.com/repos/watermelon-music/Watermelon-apk/releases/latest"
+    private const val RELEASES_API = "https://watermelon-api-oxx2.onrender.com/releases"
 
     data class UpdateInfo(
         val version: String,
@@ -35,14 +35,17 @@ object AppUpdater {
             connection.requestMethod = "GET"
             connection.connectTimeout = 10000
             connection.readTimeout = 10000
-            connection.setRequestProperty("Accept", "application/vnd.github.v3+json")
+            connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36")
 
             val responseCode = connection.responseCode
-            Timber.i("GitHub releases check: HTTP $responseCode")
+            Timber.i("Watermelon API releases check: HTTP $responseCode")
             if (responseCode == 200) {
                 val response = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
+                val jsonArray = org.json.JSONArray(response)
+                if (jsonArray.length() == 0) return@withContext null
+                val json = jsonArray.getJSONObject(0)
+                
                 val tagName = json.getString("tag_name")
                 val body = json.optString("body", "")
 

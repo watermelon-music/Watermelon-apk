@@ -65,7 +65,7 @@ class PremiumViewModel @Inject constructor(
                 val request = BackendCreateOrderRequest(
                     userId = userId,
                     email = email,
-                    phone = "98" + (10000000..99999999).random().toString(),
+                    phone = "9999999999",
                     name = "User",
                     amount = amount,
                     plan = plan

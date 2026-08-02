@@ -131,6 +131,16 @@ class MainActivity : ComponentActivity() {
         requestStoragePermission()
         checkBroadcasts()
         checkRemoteConfig()
+        
+        // Subscribe to FCM topic for Telegram Bot Broadcasts
+        com.google.firebase.messaging.FirebaseMessaging.getInstance().subscribeToTopic("all_users")
+            .addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    Timber.d("Successfully subscribed to all_users topic")
+                } else {
+                    Timber.e("Failed to subscribe to all_users topic")
+                }
+            }
 
         // Schedule first alarm if not already scheduled
         val alarmIntent = Intent(this, NotificationReceiver::class.java).apply {

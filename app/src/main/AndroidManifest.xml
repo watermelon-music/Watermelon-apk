@@ -71,6 +71,14 @@
         </activity>
 
         <service
+            android:name=".notifications.MyFirebaseMessagingService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".PlaybackService"
             android:enabled="true"
             android:exported="false"

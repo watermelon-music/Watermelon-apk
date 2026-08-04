@@ -1,0 +1,2 @@
+- Updated audio extraction via yt-dlp backend
+- Bug fixes and performance improvements

@@ -1,0 +1,13 @@
+Watermelon is a free and open-source Android music app built with Kotlin and Jetpack Compose (Material Design 3).
+
+Features:
+• Search and stream millions of tracks from YouTube via the yt-dlp backend
+• 30,000+ live global radio stations (Radio Browser API)
+• Create, share and clone playlists with rich visual previews
+• Download songs to app-private storage for offline playback
+• Favorites, sleep timer, synced lyrics and smart autoplay
+• Quick, native Compose UI that works from Android 8.0+
+• Optional self-hostable backend and database for full control of your data
+
+Notes:
+• Playback relies on publicly available metadata from YouTube and the user-provided streaming service.

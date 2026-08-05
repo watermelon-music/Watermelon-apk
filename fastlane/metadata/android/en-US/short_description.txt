@@ -1,1 +1,1 @@
-Open-source music player: stream via yt-dlp, radio, playlists, offline downloads.
+Open-source music player: stream via yt-dlp, radio, playlists, offline downloads

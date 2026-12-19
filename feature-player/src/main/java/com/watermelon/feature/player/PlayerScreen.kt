@@ -1,5 +1,6 @@
 package com.watermelon.feature.player
 
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -68,6 +69,7 @@ fun PlayerScreen(
     onBackClick: () -> Unit,
     onQueueClick: () -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
+    onArtistClick: (com.watermelon.domain.model.Artist) -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -559,6 +561,11 @@ fun PlayerScreen(
                     }
                 }
 
+                state.artist?.let { artist ->
+                    Spacer(modifier = Modifier.height(20.dp))
+                    AboutArtistCard(artist = artist, onClick = { onArtistClick(artist) })
+                }
+
                 Spacer(modifier = Modifier.height(32.dp))
             }
         }
@@ -682,6 +689,96 @@ fun PlayerScreen(
             }
         )
     }
+}
+
+/** Spotify-style "About the artist": banner/photo, name, followers and a short bio. */
+@Composable
+private fun AboutArtistCard(artist: com.watermelon.domain.model.Artist, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClickLabel = "Open ${artist.name}", onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.6f)
+        ) {
+            AsyncImage(
+                model = artist.bannerUrl?.takeIf { it.isNotBlank() } ?: artist.imageUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Black.copy(alpha = 0.35f))))
+            )
+            Text(
+                "About the artist",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = artist.imageUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        artist.name,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (artist.verified) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = WatermelonRed, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (artist.subscriberCount > 0) {
+                    Text(
+                        "${compactCount(artist.subscriberCount)} subscribers",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        artist.bio?.trim()?.takeIf { it.isNotBlank() }?.let { bio ->
+            Text(
+                bio,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            )
+        }
+    }
+}
+
+private fun compactCount(n: Long): String = when {
+    n >= 10_000_000 -> "%.0fM".format(n / 1_000_000.0)
+    n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
+    n >= 1_000 -> "%.0fK".format(n / 1_000.0)
+    else -> n.toString()
 }
 
 @Composable

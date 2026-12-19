@@ -295,6 +295,9 @@ fun WatermelonNavHost(
         }
         composable(Routes.PLAYER) {
             PlayerScreen(
+                onArtistClick = { artist ->
+                    navController.navigate("artist/${java.net.URLEncoder.encode(artist.id, "UTF-8")}")
+                },
                 onBackClick = { navController.popBackStack() },
                 onQueueClick = { navController.navigate(Routes.QUEUE) },
                 onCreatePlaylist = { navController.navigate(Routes.CREATE_PLAYLIST) },

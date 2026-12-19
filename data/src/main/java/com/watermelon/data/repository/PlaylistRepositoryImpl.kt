@@ -140,29 +140,41 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun createBlend(partnerId: String): Result<Playlist> = withContext(Dispatchers.IO) {
         runCatching {
-            val token = client.auth.currentSessionOrNull()?.accessToken
-                ?: throw IllegalStateException("Sign in to create a Blend")
-            val body = json.encodeToString(mapOf("partnerId" to partnerId))
-                .toRequestBody("application/json".toMediaType())
-            val request = okhttp3.Request.Builder()
-                .url(BuildConfig.WATERMELON_API_URL.removeSuffix("/") + "/api/blend")
-                .header("Authorization", "Bearer $token")
-                .post(body)
-                .build()
-            val playlistId = httpClient.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                val parsed = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                if (!response.isSuccessful) {
-                    throw IllegalStateException(
-                        parsed?.get("error")?.jsonPrimitive?.contentOrNull ?: "Couldn't create the Blend (HTTP ${response.code})"
-                    )
-                }
-                parsed?.get("playlistId")?.jsonPrimitive?.contentOrNull
-                    ?: throw IllegalStateException("Blend response was empty")
-            }
+            val playlistId = postToApi("/api/blend", mapOf("partnerId" to partnerId), "Sign in to create a Blend")
             refreshPlaylists()
             getPlaylistById(playlistId).getOrThrow()
         }.onFailure { Timber.e(it, "createBlend failed") }
+    }
+
+    override suspend fun copySharedPlaylist(playlistId: String, shareCode: String?): Result<Playlist> = withContext(Dispatchers.IO) {
+        runCatching {
+            val newId = postToApi(
+                "/api/playlists/copy",
+                mapOf("playlistId" to playlistId, "shareCode" to shareCode.orEmpty()),
+                "Sign in to add playlists"
+            )
+            refreshPlaylists()
+            getPlaylistById(newId).getOrThrow()
+        }.onFailure { Timber.e(it, "copySharedPlaylist failed") }
+    }
+
+    /** POSTs [body] to the Watermelon API as the signed-in user; returns the `playlistId` it answers with. */
+    private fun postToApi(path: String, body: Map<String, String>, signInMessage: String): String {
+        val token = client.auth.currentSessionOrNull()?.accessToken ?: throw IllegalStateException(signInMessage)
+        val request = okhttp3.Request.Builder()
+            .url(BuildConfig.WATERMELON_API_URL.removeSuffix("/") + path)
+            .header("Authorization", "Bearer $token")
+            .post(json.encodeToString(body).toRequestBody("application/json".toMediaType()))
+            .build()
+        return httpClient.newCall(request).execute().use { response ->
+            val parsed = runCatching { json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject }.getOrNull()
+            if (!response.isSuccessful) {
+                throw IllegalStateException(
+                    parsed?.get("error")?.jsonPrimitive?.contentOrNull ?: "Request failed (HTTP ${response.code})"
+                )
+            }
+            parsed?.get("playlistId")?.jsonPrimitive?.contentOrNull ?: throw IllegalStateException("Empty response from server")
+        }
     }
 
     override suspend fun addSongToPlaylist(playlistId: String, song: Song): Result<Unit> =

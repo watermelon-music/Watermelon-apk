@@ -156,7 +156,9 @@ class NewPipeUrlExtractorImpl @Inject constructor(
     }
 
     private fun fetchNewPipeAudioUrl(sourceUrl: String): String {
-        val streams = StreamInfo.getInfo(youtube, sourceUrl).audioStreams
+        val info = StreamInfo.getInfo(youtube, sourceUrl)
+        extractVideoId(sourceUrl)?.let { StreamInfoCache.put(it, info) }
+        val streams = info.audioStreams
             .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && !it.content.isNullOrBlank() }
         // Prefer <=160 kbps (smaller = faster start, safe on low-end decoders), then m4a for compatibility.
         val best = streams

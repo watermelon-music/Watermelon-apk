@@ -36,7 +36,8 @@ class AutoplayRepositoryImpl @Inject constructor(
     private val urlExtractor: UrlExtractorRepository,
     private val userActionDao: UserActionDao,
     private val recommendationEngine: RecommendationEngine,
-    private val dailyMixRepository: DailyMixRepository
+    private val dailyMixRepository: DailyMixRepository,
+    private val trackInsights: com.watermelon.domain.repository.TrackInsightsRepository
 ) : AutoplayEngine, TransitionTracker, RecommendationScorer {
 
     companion object {
@@ -73,7 +74,9 @@ class AutoplayRepositoryImpl @Inject constructor(
         val recentIds = recentHistory.map { it.songId }.toSet()
         val excludeSet = excludeIds + currentSong.id + recentIds
 
-        // Today's mix (built from yesterday's listening) goes first; the engine fills in after.
+        // 1. YouTube's own "Up next" for this song (remixes/covers already filtered out),
+        // 2. today's mix from yesterday's listening, 3. the search-based engine.
+        trackInsights.cached(currentSong.id)?.upNext?.firstOrNull { it.id !in excludeSet }?.let { return it }
         dailyMixRepository.pickNext(currentSong, excludeSet)?.let { return it }
 
         // Refill cache if running low

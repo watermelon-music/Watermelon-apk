@@ -67,6 +67,8 @@ data class PlayerUiState(
     val downloadErrorMessage: String? = null,
     val isRadioStream: Boolean = false,
     val isPremium: Boolean = false,
+    /** "About the artist" for the playing song (loaded after playback starts). */
+    val artist: com.watermelon.domain.model.Artist? = null,
     val adUnitId: String = "ca-app-pub-2012618948788123/8054753408"
 )
 
@@ -83,6 +85,7 @@ class PlayerViewModel @Inject constructor(
     private val playlistRepository: com.watermelon.domain.repository.PlaylistRepository,
     private val downloadRepository: com.watermelon.domain.repository.DownloadRepository,
     private val autoplayEngine: AutoplayEngine,
+    private val trackInsights: com.watermelon.domain.repository.TrackInsightsRepository,
     private val transitionTracker: TransitionTracker,
     private val commandDispatcher: PlaybackCommandDispatcher,
     private val authRepository: AuthRepository
@@ -115,6 +118,8 @@ class PlayerViewModel @Inject constructor(
     private var consecutiveErrors = 0
     private var currentExtractionJob: Job? = null
     private var prefetchJob: Job? = null
+    private var insightsJob: Job? = null
+    private var insightsSongId: String? = null
     private val MAX_CONSECUTIVE_ERRORS = 3
     private var lastDatabaseUpdatePositionMs = 0L
 
@@ -149,6 +154,7 @@ class PlayerViewModel @Inject constructor(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 consecutiveErrors = 0
+                onSongPlaying()
             }
             // Keep updating even when paused so the slider stays in sync after a seek.
             startPositionUpdates()
@@ -471,6 +477,7 @@ class PlayerViewModel @Inject constructor(
             _uiState.update { 
                 it.copy(
                     isFavorite = favorites.any { f -> f.id == song.id },
+                    artist = if (it.currentSongId == song.id) it.artist else null,
                     positionMs = 0L,
                     durationMs = if (song.durationMs > 0) song.durationMs else 0L
                 ) 
@@ -723,25 +730,42 @@ class PlayerViewModel @Inject constructor(
                 runCatching { transitionTracker.recordTransition(previousSong.id, nextSong.id) }
             }
         }
-        // Proactive refill: keep at least 10 future songs queued
+    }
+
+    /**
+     * Runs once per song, 3 s after it actually starts playing (so it never competes with the
+     * song loading): loads "About the artist" + YouTube's "Up next", then tops up the queue.
+     */
+    private fun onSongPlaying() {
+        val song = internalQueue.getOrNull(currentIndex) ?: return
+        if (_uiState.value.isRadioStream || insightsSongId == song.id) return
+        insightsSongId = song.id
+        insightsJob?.cancel()
+        insightsJob = viewModelScope.launch {
+            delay(3000)
+            val insights = trackInsights.load(song)
+            if (_uiState.value.currentSongId == song.id) {
+                _uiState.update { it.copy(artist = insights?.artist) }
+            }
+            refillUpcoming(song)
+        }
+    }
+
+    /** Keep at least 10 songs queued after the current one (autoplay). */
+    private suspend fun refillUpcoming(currentSong: Song) {
         val remaining = internalQueue.size - currentIndex - 1
-        if (remaining < 10) {
-            val currentSong = internalQueue.getOrNull(currentIndex)
-            if (currentSong != null) {
-                viewModelScope.launch {
-                    runCatching {
-                        val excludeIds = internalQueue.map { it.id }.toSet()
-                        val batch = mutableListOf<Song>()
-                        repeat(10 - remaining) {
-                            autoplayEngine.findNextSong(currentSong, excludeIds + batch.map { it.id })?.let { batch.add(it) }
-                        }
-                        if (batch.isNotEmpty()) {
-                            internalQueue.addAll(batch)
-                            originalQueue = internalQueue.toList()
-                            updateQueueState()
-                        }
-                    }
-                }
+        if (remaining >= 10 || !autoplayEngine.isAutoplayEnabled()) return
+        runCatching {
+            val excludeIds = internalQueue.map { it.id }.toSet()
+            val batch = mutableListOf<Song>()
+            repeat(10 - remaining) {
+                autoplayEngine.findNextSong(currentSong, excludeIds + batch.map { it.id })?.let { batch.add(it) }
+            }
+            if (batch.isNotEmpty() && internalQueue.getOrNull(currentIndex)?.id == currentSong.id) {
+                internalQueue.addAll(batch)
+                originalQueue = internalQueue.toList()
+                updateQueueState()
+                prefetchNextSongUrl()
             }
         }
     }

@@ -191,9 +191,6 @@ fun HomeScreenContent(
                     )
                 },
                 actions = {
-                    IconButton(onClick = onSearchClick) {
-                        Icon(Icons.Default.Search, contentDescription = "Search")
-                    }
                     IconButton(onClick = onSettingsClick) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
@@ -306,10 +303,17 @@ private fun HeroCarousel(songs: List<Song>, onSongClick: (Song) -> Unit) {
     val pagerState = rememberPagerState(pageCount = { songs.size })
     // Auto-advance every 4s, but never while the user is dragging the carousel.
     val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(pagerState.currentPage, isDragged) {
+    // Keyed on settledPage (not currentPage): currentPage flips halfway through the slide,
+    // which used to restart this effect and cancel the animation mid-way — the "glitch".
+    LaunchedEffect(pagerState.settledPage, isDragged) {
         if (isDragged || songs.size < 2) return@LaunchedEffect
         delay(4000)
-        pagerState.animateScrollToPage((pagerState.currentPage + 1) % songs.size)
+        if (!pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(
+                page = (pagerState.settledPage + 1) % songs.size,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 600, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            )
+        }
     }
 
     Column {

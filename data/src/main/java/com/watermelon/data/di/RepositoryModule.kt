@@ -67,6 +67,10 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindTrackInsightsRepository(impl: com.watermelon.data.repository.TrackInsightsRepositoryImpl): com.watermelon.domain.repository.TrackInsightsRepository
+
+    @Binds
+    @Singleton
     abstract fun bindDailyMixRepository(impl: com.watermelon.data.repository.DailyMixRepositoryImpl): com.watermelon.domain.repository.DailyMixRepository
 
     @Binds

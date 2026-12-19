@@ -585,13 +585,11 @@ private fun handleDeepLink(
             com.watermelon.domain.importer.PlaylistLinks.pendingBlend.value = partnerId
             navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
         }
-        uri.scheme == "watermelon" && uri.host == "playlist" -> {
-            val id = uri.lastPathSegment ?: return
-            navController.navigate("playlist_detail/$id")
-        }
-        (uri.scheme == "https" && (uri.host == "watermelon.app" || uri.host == "watermelon-api-oxx2.onrender.com") && uri.path?.startsWith("/playlist/") == true) -> {
-            val id = uri.pathSegments.getOrNull(1) ?: return
-            navController.navigate("playlist_detail/$id")
+        // Playlist link / QR: the Library opens it if it's ours, otherwise adds a copy.
+        (uri.scheme == "watermelon" && uri.host == "playlist") ||
+            (uri.scheme == "https" && (uri.host == "watermelon.app" || uri.host == "watermelon-api-oxx2.onrender.com") && uri.path?.startsWith("/playlist/") == true) -> {
+            com.watermelon.domain.importer.PlaylistLinks.pendingShared.value = uri.toString()
+            navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
         }
     }
 }

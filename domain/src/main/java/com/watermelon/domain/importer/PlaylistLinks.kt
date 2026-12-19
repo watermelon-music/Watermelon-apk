@@ -25,6 +25,17 @@ object PlaylistLinks {
     /** The friend's user id inside a Blend invite link or a pasted code, else null. */
     fun blendPartnerId(text: String): String? = uuid.find(text)?.value?.lowercase()
 
+    /** A friend's playlist QR/link (…/playlist/<id>?c=<code>), waiting for the Library. */
+    val pendingShared = MutableStateFlow<String?>(null)
+
+    private val sharedPlaylist = Regex("(?:watermelon://playlist/|/playlist/)([0-9a-fA-F-]{36})(?:[?&]c=([A-Za-z0-9]{4,16}))?")
+
+    /** (playlistId, shareCode?) from a Watermelon playlist QR or link, else null. */
+    fun sharedPlaylist(text: String): Pair<String, String?>? =
+        sharedPlaylist.find(text)?.let { m ->
+            m.groupValues[1].lowercase() to m.groupValues[2].takeIf { it.isNotBlank() }
+        }
+
     /** Which import source a pasted link belongs to (live detection in the import sheet). */
     fun detectSource(text: String): com.watermelon.domain.model.PlaylistSource? {
         val link = findSupportedLink(text) ?: return null

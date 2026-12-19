@@ -17,6 +17,8 @@ interface PlaylistRepository {
     ): Result<Playlist>
     /** Mixes the signed-in user's taste with [partnerId]'s into a new playlist (server side). */
     suspend fun createBlend(partnerId: String): Result<Playlist>
+    /** Copies a friend's playlist from its QR code / link into this user's library (server side). */
+    suspend fun copySharedPlaylist(playlistId: String, shareCode: String?): Result<Playlist>
     suspend fun addSongToPlaylist(playlistId: String, song: Song): Result<Unit>
     /** Adds many songs in one request (skipping ones already present); returns how many were added. */
     suspend fun addSongsToPlaylist(playlistId: String, songs: List<Song>): Result<Int>

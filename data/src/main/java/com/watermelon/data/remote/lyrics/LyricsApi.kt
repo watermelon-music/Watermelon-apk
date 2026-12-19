@@ -7,7 +7,9 @@ interface LyricsApi {
 
     @GET("api/search")
     suspend fun searchLyrics(
-        @Query("q") query: String
+        @Query("q") query: String? = null,
+        @Query("track_name") trackName: String? = null,
+        @Query("artist_name") artistName: String? = null
     ): List<LrclibResult>
 }
 

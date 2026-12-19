@@ -9,12 +9,14 @@ enum class PlaylistSource(val key: String, val label: String) {
     BLEND("blend", "Blend"),
     SPOTIFY("spotify", "Spotify"),
     YOUTUBE("youtube", "YouTube"),
-    YTMUSIC("ytmusic", "YouTube Music");
+    YTMUSIC("ytmusic", "YouTube Music"),
+    SHARED("shared", "Shared");
 
     /** Created and blended playlists are capped; imports are unlimited. */
     val countsTowardLimit: Boolean get() = this == CREATED || this == BLEND
 
-    val isImport: Boolean get() = this == SPOTIFY || this == YOUTUBE || this == YTMUSIC
+    /** Imported or copied from a friend's QR/link — unlimited. */
+    val isImport: Boolean get() = this == SPOTIFY || this == YOUTUBE || this == YTMUSIC || this == SHARED
 
     companion object {
         /** Max created + blended playlists per user. */
@@ -33,6 +35,7 @@ enum class PlaylistSource(val key: String, val label: String) {
                 d.startsWith("Imported from YouTube") -> YOUTUBE
                 d.startsWith("Imported from Spotify") -> SPOTIFY
                 d.startsWith("Blend with ") -> BLEND
+                d.startsWith("Shared by ") -> SHARED
                 else -> CREATED
             }
         }

@@ -98,6 +98,15 @@ fun LibraryScreen(
     var blendText by rememberSaveable { mutableStateOf("") }
     val isBlending by viewModel.isBlending.collectAsStateWithLifecycle()
     val pendingBlend by viewModel.pendingBlend.collectAsStateWithLifecycle()
+    val pendingShared by viewModel.pendingShared.collectAsStateWithLifecycle()
+
+    // A Watermelon playlist link/QR opened from outside: open it if it's ours, else add a copy.
+    LaunchedEffect(pendingShared) {
+        pendingShared?.let { link ->
+            viewModel.consumePendingShared()
+            viewModel.addSharedPlaylist(link) { playlist -> onPlaylistClick(playlist) }
+        }
+    }
     val scope = rememberCoroutineScope()
 
     // An opened Blend invite link (watermelon://blend/<id>) opens the Blend sheet, pre-filled.
@@ -118,6 +127,35 @@ fun LibraryScreen(
             showImportDialog = true
             viewModel.consumePendingImport()
         }
+    }
+
+    /** One scanner for every Watermelon QR: friend's playlist, Blend invite, or a Spotify/YouTube link. */
+    fun scanQrCode() {
+        val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options)
+            .startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue.orEmpty()
+                when {
+                    PlaylistLinks.sharedPlaylist(raw) != null ->
+                        viewModel.addSharedPlaylist(raw) { playlist -> onPlaylistClick(playlist) }
+                    raw.contains("/blend/") || raw.startsWith("watermelon://blend") -> {
+                        blendText = raw
+                        showBlendSheet = true
+                    }
+                    PlaylistLinks.findSupportedLink(raw) != null -> {
+                        importText = raw
+                        showImportDialog = true
+                    }
+                    else -> scope.launch { snackbarHostState.showSnackbar("That QR code isn't a playlist") }
+                }
+            }
+            .addOnFailureListener { e ->
+                scope.launch { snackbarHostState.showSnackbar(e.message ?: "Couldn't open the scanner") }
+            }
     }
 
     fun openImportDialog() {
@@ -218,7 +256,8 @@ fun LibraryScreen(
             onSharePlaylist = { playlist ->
                 viewModel.sharePlaylist(playlist.id) { code ->
                     shareMessage = "Share code: $code"
-                    val shareText = playlist.id
+                    val shareText = "Listen to \"${playlist.name}\" on Watermelon 🍉\n" +
+                        "https://watermelon-api-oxx2.onrender.com/playlist/${playlist.id}?c=$code"
                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, shareText)
@@ -266,6 +305,7 @@ fun LibraryScreen(
                 if (canCreate) onCreatePlaylist() else showPaywall = true
             },
             onImport = { showNewSheet = false; openImportDialog() },
+            onScan = { showNewSheet = false; scanQrCode() },
             onDismiss = { showNewSheet = false }
         )
     }
@@ -379,7 +419,9 @@ fun LibraryScreen(
     }
 
     showQrDialog?.let { playlist ->
-        val deepLink = "https://watermelon.app/playlist/${playlist.id}"
+        // The share code lets a friend's scan copy this playlist even though it is private.
+        val deepLink = "https://watermelon-api-oxx2.onrender.com/playlist/${playlist.id}" +
+            (playlist.shareCode?.let { "?c=$it" } ?: "")
         AlertDialog(
             onDismissRequest = { showQrDialog = null },
             title = { Text("${playlist.name} — QR Code") },

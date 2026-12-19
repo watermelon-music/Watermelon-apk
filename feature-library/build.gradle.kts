@@ -32,6 +32,8 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:navigation"))
     implementation(project(":domain"))
+    // QR scanning via Google Play services: no camera permission, tiny footprint.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation(project(":data"))
 
     implementation(libs.androidx.core.ktx)

@@ -113,6 +113,41 @@ class LibraryViewModel @Inject constructor(
         PlaylistLinks.pendingImport.value = null
     }
 
+    // ── Shared playlists (QR codes / links) ───────────────────────────────
+
+    /** A playlist QR/link opened from outside the app, waiting for the Library. */
+    val pendingShared: StateFlow<String?> = PlaylistLinks.pendingShared.asStateFlow()
+
+    fun consumePendingShared() {
+        PlaylistLinks.pendingShared.value = null
+    }
+
+    private val _isAddingShared = MutableStateFlow(false)
+    val isAddingShared: StateFlow<Boolean> = _isAddingShared.asStateFlow()
+
+    /**
+     * Adds a friend's playlist (from its QR code or link) to this account. Opens it directly if it
+     * is already one of the user's own playlists.
+     */
+    fun addSharedPlaylist(text: String, onReady: (Playlist) -> Unit) {
+        val (id, code) = PlaylistLinks.sharedPlaylist(text) ?: run {
+            _createMessage.value = "That QR code isn't a Watermelon playlist"
+            return
+        }
+        playlists.value.firstOrNull { it.id == id }?.let { onReady(it); return }
+        if (_isAddingShared.value) return
+        viewModelScope.launch {
+            _isAddingShared.value = true
+            playlistRepository.copySharedPlaylist(id, code)
+                .onSuccess { playlist ->
+                    _createMessage.value = "Added \"${playlist.name}\" (${playlist.songs.size} songs)"
+                    onReady(playlist)
+                }
+                .onFailure { e -> _createMessage.value = e.message ?: "Couldn't add that playlist" }
+            _isAddingShared.value = false
+        }
+    }
+
     // ── Blend ──────────────────────────────────────────────────────────────
 
     /** A friend's id from an opened Blend invite link, waiting for the Blend sheet. */

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +68,7 @@ fun NewPlaylistSheet(
     onBlend: () -> Unit,
     onCreate: () -> Unit,
     onImport: () -> Unit,
+    onScan: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -101,6 +103,12 @@ fun NewPlaylistSheet(
                         }
                     }
                 }
+            )
+            SheetOption(
+                icon = Icons.Filled.QrCodeScanner,
+                title = "Scan QR code",
+                subtitle = "Add a friend's playlist or Blend · unlimited",
+                onClick = onScan
             )
         }
     }

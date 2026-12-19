@@ -13,7 +13,9 @@ import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import io.github.jan.supabase.gotrue.SessionStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,7 +33,39 @@ class UserActionsRepositoryImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        scope.launch { syncUnsynced() }
+        // Each time a session is available: push likes/history made offline, then pull the
+        // account's likes so they show on a new install or another phone. (Running only once
+        // at startup did nothing when the session hadn't loaded yet.)
+        scope.launch {
+            client.auth.sessionStatus.collect { status ->
+                if (status is SessionStatus.Authenticated) {
+                    syncUnsynced()
+                    pullRemoteFavorites()
+                }
+            }
+        }
+    }
+
+    /** Adds the account's favorites that this phone doesn't have yet (never removes local ones). */
+    private suspend fun pullRemoteFavorites() {
+        runCatching {
+            val remote = fetchRemoteFavorites()
+            if (remote.isEmpty()) return
+            val localIds = userActionDao.getFavorites().first().map { it.songId }.toSet()
+            remote.filter { it.id !in localIds }.forEach { song ->
+                userActionDao.insert(
+                    UserActionEntity(
+                        songId = song.id,
+                        songTitle = song.title,
+                        songArtist = song.artistName,
+                        songCoverUrl = song.coverUrl,
+                        audioUrl = song.audioUrl,
+                        actionType = "favorite",
+                        syncedToServer = true
+                    )
+                )
+            }
+        }.onFailure { Timber.w(it, "Pulling favorites failed") }
     }
 
     override fun getRecentlyPlayed(): Flow<List<Song>> =
@@ -139,24 +173,6 @@ class UserActionsRepositoryImpl @Inject constructor(
                 genre = null,
                 releaseDate = null
             )
-        }
-    }
-
-    private suspend fun syncLocalFavorites(remote: List<Song>) {
-        withContext(Dispatchers.IO) {
-            userActionDao.clearFavorites()
-            remote.forEach { song ->
-                userActionDao.insert(
-                    UserActionEntity(
-                        songId = song.id,
-                        songTitle = song.title,
-                        songArtist = song.artistName,
-                        songCoverUrl = song.coverUrl,
-                        audioUrl = song.audioUrl,
-                        actionType = "favorite"
-                    )
-                )
-            }
         }
     }
 

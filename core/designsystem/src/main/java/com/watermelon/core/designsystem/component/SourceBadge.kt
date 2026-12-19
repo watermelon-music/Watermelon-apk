@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -54,7 +55,13 @@ fun PlaylistSourceBadge(source: PlaylistSource, modifier: Modifier = Modifier, s
                 Modifier.size(size).clip(CircleShape).background(WatermelonRed),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.Groups, contentDescription = "Blend", tint = Color.White, modifier = Modifier.size(size * 0.62f))
+                val shared = source == PlaylistSource.SHARED
+                Icon(
+                    if (shared) Icons.Filled.QrCode2 else Icons.Filled.Groups,
+                    contentDescription = if (shared) "Shared playlist" else "Blend",
+                    tint = Color.White,
+                    modifier = Modifier.size(size * 0.62f)
+                )
             }
         }
     }

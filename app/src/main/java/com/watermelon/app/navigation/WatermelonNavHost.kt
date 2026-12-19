@@ -193,7 +193,8 @@ fun WatermelonNavHost(
         }
         composable(Routes.HOME) {
             HomeScreen(
-                onSearchClick = { navController.navigate(Routes.SEARCH) },
+                // Search is a tab: switch to it rather than stacking a copy on top of Home.
+                onSearchClick = { navController.navigateToTab(Routes.SEARCH) },
                 onSettingsClick = { navController.navigate(Routes.SETTINGS) },
                 onProfileClick = { navController.navigate(Routes.PROFILE) },
                 onSongClick = { song: Song, songs: List<Song> ->

@@ -1,5 +1,12 @@
 package com.watermelon.feature.search
 
+import com.watermelon.core.designsystem.component.WatermelonEmptyState
+import com.watermelon.core.designsystem.component.pressable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
@@ -176,6 +183,7 @@ fun SearchScreen(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreenContent(
     query: String,
@@ -222,13 +230,21 @@ fun SearchScreenContent(
                     tint = WatermelonRed
                 )
             },
-            shape = RoundedCornerShape(20.dp),
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(50),
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = WatermelonRed,
-                focusedLabelColor = WatermelonRed,
                 focusedLeadingIconColor = WatermelonRed,
-                unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedBorderColor = Color.Transparent,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                 unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
             )
         )
@@ -269,23 +285,23 @@ fun SearchScreenContent(
                 }
             }
         } else if (query.isBlank()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(WatermelonSpacing.md))
-                    Text(
-                        text = "Type to search",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "Try searching for",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(vertical = WatermelonSpacing.sm)
+                )
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm)
+                ) {
+                    searchSuggestions.forEach { suggestion ->
+                        SuggestionChip(
+                            onClick = { onQueryChange(suggestion) },
+                            label = { Text(suggestion) },
+                            icon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
                 }
             }
         } else if (selectedCategory == SearchCategory.ARTISTS) {
@@ -304,32 +320,18 @@ fun SearchScreenContent(
                     }
                 }
             } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(WatermelonSpacing.md))
-                        Text(
-                            text = "No artists found",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                WatermelonEmptyState(
+                    icon = Icons.Default.SearchOff,
+                    title = "No artists found",
+                    message = "Check the spelling or try a different name."
+                )
             }
         } else {
             if (results.isNotEmpty()) {
                 LazyVerticalGrid(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
                     columns = GridCells.Adaptive(minSize = adaptiveListMinSize()),
-                    verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
                 ) {
                     val countBeforeAd = 3
@@ -362,30 +364,20 @@ fun SearchScreenContent(
                     }
                 }
             } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(WatermelonSpacing.md))
-                        Text(
-                            text = "No songs found",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                WatermelonEmptyState(
+                    icon = Icons.Default.SearchOff,
+                    title = "No songs found",
+                    message = "Try another song, artist or a few words from the lyrics."
+                )
             }
         }
     }
     }
 }
+
+private val searchSuggestions = listOf(
+    "Arijit Singh", "Lo-fi", "Bollywood hits", "Punjabi", "Taylor Swift", "Karan Aujla", "Workout", "Old songs"
+)
 
 @Composable
 private fun SearchResultItem(
@@ -393,80 +385,51 @@ private fun SearchResultItem(
     onClick: () -> Unit,
     onAddToPlaylist: () -> Unit
 ) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(song.id) { visible = true }
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 5 }
+    // Flat row (no card background): the artwork carries the colour, the whole row plays.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .pressable(onClickLabel = "Play ${song.title}", onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Card(
+        AsyncImage(
+            model = song.coverUrl?.takeIf { it.isNotBlank() }
+                ?: com.watermelon.core.designsystem.R.drawable.app_logo,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
             modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick),
-            shape = RoundedCornerShape(16.dp),
-            elevation = CardDefaults.cardElevation(2.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(WatermelonSpacing.md),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AsyncImage(
-                    model = song.coverUrl?.takeIf { it.isNotBlank() }
-                        ?: com.watermelon.core.designsystem.R.drawable.app_logo,
-                    contentDescription = song.title,
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                )
-                Spacer(modifier = Modifier.width(WatermelonSpacing.md))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = song.artistName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilledIconButton(
-                        onClick = onClick,
-                        modifier = Modifier.size(40.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = WatermelonRed,
-                            contentColor = androidx.compose.ui.graphics.Color.White
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onAddToPlaylist,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+                .size(56.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        )
+        Spacer(modifier = Modifier.width(WatermelonSpacing.md))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = listOfNotNull(
+                    song.artistName.takeIf { it.isNotBlank() },
+                    song.durationMs.takeIf { it > 0 }?.let { ms -> "%d:%02d".format(ms / 60000, (ms / 1000) % 60) }
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onAddToPlaylist) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "More options for ${song.title}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

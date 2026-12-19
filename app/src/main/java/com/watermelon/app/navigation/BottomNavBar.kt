@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import com.watermelon.core.designsystem.theme.WatermelonRed
 
 sealed class BottomNavItem(
@@ -97,5 +98,24 @@ fun BottomNavBar(
                 Text(item.label, style = MaterialTheme.typography.labelMedium, color = tint)
             }
         }
+    }
+}
+
+/**
+ * Switch to a bottom-nav tab. Other tabs keep their saved state (scroll position etc.);
+ * Home always lands on the Home screen itself — restoring its saved stack used to reopen
+ * whatever was pushed on top of it (Search, Now Playing…), so tapping Home seemed to do nothing.
+ */
+fun androidx.navigation.NavController.navigateToTab(route: String) {
+    if (route == BottomNavItem.Home.route) {
+        if (!popBackStack(route, inclusive = false)) {
+            navigate(route) { launchSingleTop = true }
+        }
+        return
+    }
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }

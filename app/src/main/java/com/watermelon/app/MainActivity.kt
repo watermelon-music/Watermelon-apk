@@ -35,6 +35,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.watermelon.app.navigation.BottomNavBar
+import com.watermelon.app.navigation.navigateToTab
 import com.watermelon.app.navigation.WatermelonNavHost
 import com.watermelon.app.config.KillSwitchConfig
 import com.watermelon.core.designsystem.theme.ThemeManager
@@ -308,13 +309,7 @@ class MainActivity : ComponentActivity() {
                                     currentRoute = currentRoute,
                                     onNavigate = { route ->
                                         if (currentRoute != route) {
-                                            navController.navigate(route) {
-                                                popUpTo(navController.graph.getStartDestination()) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
+                                            navController.navigateToTab(route)
                                         }
                                     }
                                 )

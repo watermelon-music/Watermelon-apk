@@ -38,6 +38,18 @@
 -keep class retrofit2.** { *; }
 -dontwarn okhttp3.**
 -dontwarn retrofit2.**
+# R8 full mode drops generic signatures it can't see used, which breaks Retrofit's
+# suspend functions ("Class cannot be cast to ParameterizedType" — crashed Radio in v1.0.54).
+-keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+-keep,allowobfuscation,allowshrinking interface retrofit2.Call
+-keep,allowobfuscation,allowshrinking class retrofit2.Response
+-if interface * { @retrofit2.http.* <methods>; }
+-keep,allowobfuscation interface <1>
+-if interface * { @retrofit2.http.* <methods>; }
+-keep,allowobfuscation interface * extends <1>
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
+}
 
 # ── Coil ────────────────────────────────────────────────────────────────────
 -keep class coil.** { *; }

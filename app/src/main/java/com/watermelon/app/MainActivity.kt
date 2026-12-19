@@ -194,6 +194,8 @@ class MainActivity : ComponentActivity() {
             var updateInfo by remember { mutableStateOf<com.watermelon.app.updater.AppUpdater.UpdateInfo?>(null) }
             var downloadProgress by remember { mutableStateOf<Int?>(null) }
             var isDownloading by remember { mutableStateOf(false) }
+            var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
+            var showUpdateDialog by remember { mutableStateOf(false) }
             var showPermissionDialog by remember { mutableStateOf(false) }
             val updaterScope = rememberCoroutineScope()
             var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -203,17 +205,23 @@ class MainActivity : ComponentActivity() {
                 val info = com.watermelon.app.updater.AppUpdater.checkForUpdate(currentVersion)
                 if (info != null) {
                     updateInfo = info
+                    showUpdateDialog = true
                     com.watermelon.app.updater.UpdateNotifier.notifyOnce(context, info)
                 }
             }
 
-            fun startDownloadFlow(info: com.watermelon.app.updater.AppUpdater.UpdateInfo) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    if (!context.packageManager.canRequestPackageInstalls()) {
-                        showPermissionDialog = true
-                        return
-                    }
+            /** Installs the downloaded update, asking for the "install unknown apps" permission first if needed. */
+            fun installUpdate(apk: java.io.File) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    showPermissionDialog = true
+                    return
                 }
+                com.watermelon.app.updater.AppUpdater.installApk(context, apk)
+            }
+
+            /** Downloads the update in the background; when done the pop-up returns with "Install now". */
+            fun downloadUpdate(info: com.watermelon.app.updater.AppUpdater.UpdateInfo) {
+                if (isDownloading || downloadedApk != null) return
                 isDownloading = true
                 downloadProgress = 0
                 downloadJob = updaterScope.launch {
@@ -223,11 +231,17 @@ class MainActivity : ComponentActivity() {
                     isDownloading = false
                     downloadProgress = null
                     if (apkFile != null) {
-                        com.watermelon.app.updater.AppUpdater.installApk(context, apkFile)
+                        downloadedApk = apkFile
+                        showUpdateDialog = true
                     } else {
-                        android.widget.Toast.makeText(context, "Update download failed", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, "Update download failed. Tap Update to retry.", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
+            }
+
+            // Auto-download as soon as an update is known.
+            LaunchedEffect(updateInfo) {
+                updateInfo?.let { downloadUpdate(it) }
             }
 
             WatermelonTheme(themeMode = mode) {
@@ -356,20 +370,22 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Update pop-up
-                        updateInfo?.let { info ->
+                        // Update pop-up ("Later" only hides it; the download keeps going)
+                        val pendingUpdate = updateInfo
+                        if (showUpdateDialog && pendingUpdate != null) {
                             com.watermelon.app.updater.UpdateDialog(
-                                info = info,
+                                info = pendingUpdate,
                                 currentVersion = BuildConfig.VERSION_NAME,
                                 isDownloading = isDownloading,
                                 downloadProgress = downloadProgress,
-                                onUpdate = { startDownloadFlow(info) },
+                                readyToInstall = downloadedApk != null,
+                                onUpdate = { downloadedApk?.let { installUpdate(it) } ?: downloadUpdate(pendingUpdate) },
                                 onCancelDownload = {
                                     downloadJob?.cancel()
                                     isDownloading = false
                                     downloadProgress = null
                                 },
-                                onLater = { updateInfo = null }
+                                onLater = { showUpdateDialog = false }
                             )
                         }
 

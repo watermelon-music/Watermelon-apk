@@ -50,14 +50,12 @@ fun UpdateDialog(
     currentVersion: String,
     isDownloading: Boolean,
     downloadProgress: Int?,
+    readyToInstall: Boolean,
     onUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
     onLater: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = { if (!isDownloading) onLater() },
-        properties = DialogProperties(dismissOnClickOutside = !isDownloading, dismissOnBackPress = !isDownloading)
-    ) {
+    Dialog(onDismissRequest = onLater) {
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -113,7 +111,7 @@ fun UpdateDialog(
 
                 if (isDownloading) {
                     val pct = downloadProgress ?: 0
-                    Text("Downloading… $pct%", style = MaterialTheme.typography.bodyMedium)
+                    Text("Downloading in the background… $pct%", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(WatermelonSpacing.sm))
                     LinearProgressIndicator(
                         progress = { pct / 100f },
@@ -121,7 +119,14 @@ fun UpdateDialog(
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
                     )
                     Spacer(Modifier.height(WatermelonSpacing.md))
-                    OutlinedButton(onClick = onCancelDownload, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Cancel") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = onCancelDownload, modifier = Modifier.weight(1f).height(48.dp)) { Text("Cancel") }
+                        Button(
+                            onClick = onLater,
+                            colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Hide") }
+                    }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(onClick = onLater, modifier = Modifier.weight(1f).height(48.dp)) { Text("Later") }
@@ -129,7 +134,7 @@ fun UpdateDialog(
                             onClick = onUpdate,
                             colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),
                             modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("Update now") }
+                        ) { Text(if (readyToInstall) "Install now" else "Update now") }
                     }
                 }
             }

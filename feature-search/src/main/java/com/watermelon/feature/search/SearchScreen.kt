@@ -291,6 +291,7 @@ fun SearchScreenContent(
         } else if (selectedCategory == SearchCategory.ARTISTS) {
             if (artistResults.isNotEmpty()) {
                 LazyVerticalGrid(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
                     columns = GridCells.Fixed(2),
                     verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
@@ -326,6 +327,7 @@ fun SearchScreenContent(
         } else {
             if (results.isNotEmpty()) {
                 LazyVerticalGrid(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
                     columns = GridCells.Adaptive(minSize = adaptiveListMinSize()),
                     verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)

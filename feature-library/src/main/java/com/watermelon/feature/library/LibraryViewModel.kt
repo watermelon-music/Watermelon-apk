@@ -2,7 +2,9 @@ package com.watermelon.feature.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.watermelon.domain.importer.PlaylistLinks
 import com.watermelon.domain.model.Playlist
+import com.watermelon.domain.model.PlaylistSource
 import com.watermelon.domain.model.Song
 import com.watermelon.domain.model.SubscriptionPlan
 import com.watermelon.domain.repository.AuthRepository
@@ -24,7 +26,7 @@ class LibraryViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val downloadRepository: DownloadRepository,
     userActionsRepository: UserActionsRepository,
-    authRepository: AuthRepository
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     private val _isLoading = MutableStateFlow(true)
@@ -75,17 +77,18 @@ class LibraryViewModel @Inject constructor(
         .map { it?.plan ?: SubscriptionPlan.FREE }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SubscriptionPlan.FREE)
 
-    val canCreatePlaylist: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(
-        playlists,
-        userPlan
-    ) { list, plan ->
-        val max = if (plan == SubscriptionPlan.FREE) 2 else 5
-        list.size < max
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    /** Created + blended playlists are capped at 5; imports never count. */
+    val createdCount: StateFlow<Int> = playlists
+        .map { list -> list.count { it.source.countsTowardLimit } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val canCreatePlaylist: StateFlow<Boolean> = createdCount
+        .map { it < PlaylistSource.CREATED_LIMIT }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     suspend fun createPlaylist(name: String, description: String?): Result<Playlist> {
         if (!canCreatePlaylist.value) {
-            return Result.failure(IllegalStateException("Playlist limit reached. Upgrade to Premium."))
+            return Result.failure(IllegalStateException("You can create up to ${PlaylistSource.CREATED_LIMIT} playlists. Imports are unlimited."))
         }
         return playlistRepository.createPlaylist(name, description, coverUrl = null).also {
             it.onSuccess { _createMessage.value = "Playlist created" }
@@ -98,6 +101,84 @@ class LibraryViewModel @Inject constructor(
 
     fun clearCreateMessage() {
         _createMessage.value = null
+    }
+
+    private val _isImporting = MutableStateFlow(false)
+    val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
+
+    /** A link shared into Watermelon from YouTube/Spotify, waiting to be confirmed in the import dialog. */
+    val pendingImport: StateFlow<String?> = PlaylistLinks.pendingImport.asStateFlow()
+
+    fun consumePendingImport() {
+        PlaylistLinks.pendingImport.value = null
+    }
+
+    // ── Blend ──────────────────────────────────────────────────────────────
+
+    /** A friend's id from an opened Blend invite link, waiting for the Blend sheet. */
+    val pendingBlend: StateFlow<String?> = PlaylistLinks.pendingBlend.asStateFlow()
+
+    fun consumePendingBlend() {
+        PlaylistLinks.pendingBlend.value = null
+    }
+
+    /** Invite link a friend opens to Blend with this user. */
+    suspend fun blendInviteLink(): String? =
+        authRepository.getCurrentUserId()?.let { "https://watermelon-api-oxx2.onrender.com/blend/$it" }
+
+    private val _isBlending = MutableStateFlow(false)
+    val isBlending: StateFlow<Boolean> = _isBlending.asStateFlow()
+
+    /** Creates a Blend with the friend in [linkOrCode]; [onCreated] opens it. */
+    fun joinBlend(linkOrCode: String, onFailed: () -> Unit = {}, onCreated: (Playlist) -> Unit) {
+        val partnerId = PlaylistLinks.blendPartnerId(linkOrCode)
+        when {
+            partnerId == null -> {
+                _createMessage.value = "Paste the Blend link your friend shared"
+                onFailed(); return
+            }
+            !canCreatePlaylist.value -> {
+                _createMessage.value = "You can create up to ${PlaylistSource.CREATED_LIMIT} playlists (Blends count). Delete one to make room."
+                onFailed(); return
+            }
+            _isBlending.value -> return
+        }
+        viewModelScope.launch {
+            _isBlending.value = true
+            playlistRepository.createBlend(partnerId!!)
+                .onSuccess { playlist ->
+                    _createMessage.value = "Blend ready: ${playlist.songs.size} songs"
+                    onCreated(playlist)
+                }
+                .onFailure { e ->
+                    _createMessage.value = e.message ?: "Couldn't create the Blend"
+                    onFailed()
+                }
+            _isBlending.value = false
+        }
+    }
+
+    /** Imports a YouTube / YouTube Music / Spotify link as a new playlist; [onImported] opens it. */
+    fun importFromLink(text: String, onFailed: () -> Unit = {}, onImported: (Playlist) -> Unit) {
+        val link = PlaylistLinks.findSupportedLink(text.trim())
+        if (link == null) {
+            _createMessage.value = "Paste a YouTube, YouTube Music or Spotify playlist link"
+            return
+        }
+        if (_isImporting.value) return
+        viewModelScope.launch {
+            _isImporting.value = true
+            playlistRepository.importFromLink(link)
+                .onSuccess { playlist ->
+                    _createMessage.value = "Imported ${playlist.songs.size} songs into \"${playlist.name}\""
+                    onImported(playlist)
+                }
+                .onFailure { e ->
+                    _createMessage.value = e.message ?: "Import failed"
+                    onFailed()
+                }
+            _isImporting.value = false
+        }
     }
 
     fun deletePlaylist(playlistId: String) {

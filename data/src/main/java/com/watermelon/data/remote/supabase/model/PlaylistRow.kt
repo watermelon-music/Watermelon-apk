@@ -18,7 +18,9 @@ data class PlaylistRow(
     val copy_count: Long = 0,
     val tags: List<String> = emptyList(),
     val like_count: Long = 0,
-    val creator_display_name: String? = null
+    val creator_display_name: String? = null,
+    val source: String? = null,
+    val source_url: String? = null
 )
 
 @Serializable

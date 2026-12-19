@@ -79,17 +79,6 @@ fun PlayerScreen(
 
 
 
-    // Artwork pulse animation when playing
-    val pulseAnim by rememberInfiniteTransition(label = "pulse").animateFloat(
-        initialValue = 1f,
-        targetValue = if (isPlaying) 1.03f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000, easing = EaseInOutSine),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "artworkPulse"
-    )
-
     val sleepTimer by viewModel.sleepTimerRemainingSeconds.collectAsStateWithLifecycle()
     val sleepTimerText = sleepTimer?.let {
         val m = it / 60
@@ -165,68 +154,6 @@ fun PlayerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.toggleFavorite() }) {
-                        Icon(
-                            imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = if (state.isFavorite) "Unfavorite" else "Favorite",
-                            tint = if (state.isFavorite) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (!state.isRadioStream) {
-                        if (state.isDownloading) {
-                            Box(
-                                modifier = Modifier.size(48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    progress = { state.downloadProgress.coerceIn(0f, 1f) },
-                                    modifier = Modifier.size(28.dp),
-                                    strokeWidth = 2.dp,
-                                    color = WatermelonRed
-                                )
-                            }
-                        } else {
-                            IconButton(onClick = { requestDownload() }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = "Download",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    IconButton(onClick = { showTimerDialog = true }) {
-                        if (sleepTimerText != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = sleepTimerText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = WatermelonRed
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.Timer,
-                                    contentDescription = "Sleep Timer",
-                                    tint = WatermelonRed,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Timer,
-                                contentDescription = "Sleep Timer",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (!state.isRadioStream) {
-                        IconButton(onClick = { viewModel.onAddToPlaylistClick() }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                                contentDescription = "Add to Playlist",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
                     IconButton(onClick = onQueueClick) {
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue")
                     }
@@ -310,7 +237,6 @@ fun PlayerScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxSize()
-                            .scale(pulseAnim)
                             .border(
                                 BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
                                 RoundedCornerShape(28.dp)
@@ -330,9 +256,13 @@ fun PlayerScreen(
 
                 Spacer(modifier = Modifier.height(if (landscape) 20.dp else 44.dp))
 
-                // Title & Artist details row
-                Column(
+                // Title & artist, with favorite on the right (where users expect it)
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                Column(
+                    modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.Start
                 ) {
                     Text(
@@ -355,19 +285,12 @@ fun PlayerScreen(
                     )
                 }
 
-                if (viewModel.isAutoplayEnabled()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Start)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(WatermelonRed.copy(alpha = 0.15f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "Autoplay Active",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = WatermelonRed
+                    IconButton(onClick = { viewModel.toggleFavorite() }) {
+                        Icon(
+                            imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (state.isFavorite) "Remove from favorites" else "Add to favorites",
+                            tint = if (state.isFavorite) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
@@ -522,6 +445,59 @@ fun PlayerScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(if (landscape) 8.dp else 16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    if (!state.isRadioStream) {
+                        PlayerAction(
+                            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                            label = "Add",
+                            onClick = { viewModel.onAddToPlaylistClick() }
+                        )
+                        if (state.isDownloading) {
+                            Column(
+                                modifier = Modifier.width(72.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        progress = { state.downloadProgress.coerceIn(0f, 1f) },
+                                        modifier = Modifier.size(26.dp),
+                                        strokeWidth = 2.dp,
+                                        color = WatermelonRed
+                                    )
+                                }
+                                Text("${(state.downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = WatermelonRed)
+                            }
+                        } else {
+                            PlayerAction(icon = Icons.Filled.Download, label = "Download", onClick = { requestDownload() })
+                        }
+                    }
+                    PlayerAction(
+                        icon = Icons.Filled.Timer,
+                        label = sleepTimerText ?: "Timer",
+                        active = sleepTimerText != null,
+                        onClick = { showTimerDialog = true }
+                    )
+                    if (state.durationMs > 0) {
+                        PlayerAction(
+                            icon = Icons.Filled.Share,
+                            label = "Share",
+                            onClick = {
+                                val shareText = "Listening to \"${state.currentTitle}\" by ${state.currentArtist} on Watermelon 🍉"
+                                val sendIntent = Intent().apply {
+                                    action = Intent.ACTION_SEND
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, null))
+                            }
+                        )
+                    }
+                }
+
                 if (!state.isPremium) {
                     PlayerBannerAd(
                         isPremium = state.isPremium,
@@ -580,28 +556,6 @@ fun PlayerScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(text = lyrics, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth())
                         }
-                    }
-                }
-
-                if (state.durationMs > 0) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    OutlinedButton(
-                        onClick = {
-                            val shareText = "Listening to \"${state.currentTitle}\" by ${state.currentArtist} on Watermelon 🍉"
-                            val sendIntent = Intent().apply {
-                                action = Intent.ACTION_SEND
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                            }
-                            context.startActivity(Intent.createChooser(sendIntent, null))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = "Share", modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Share this song")
                     }
                 }
 
@@ -727,6 +681,25 @@ fun PlayerScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun PlayerAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    active: Boolean = false
+) {
+    val tint = if (active) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier.width(72.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        IconButton(onClick = onClick) {
+            Icon(icon, contentDescription = label, tint = tint)
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
     }
 }
 

@@ -45,7 +45,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 makes Compose noticeably smoother (inlining, dead-code removal) and the APK smaller.
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -121,6 +123,7 @@ dependencies {
 
     // yt-dlp init
     implementation(libs.youtubedl.android.library)
+    implementation(libs.work.runtime.ktx)
 
     // Firebase (BOM + libraries)
     implementation(platform(libs.firebase.bom))

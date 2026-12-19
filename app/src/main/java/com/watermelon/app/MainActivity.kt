@@ -41,6 +41,15 @@ import com.watermelon.core.designsystem.theme.ThemeManager
 import com.watermelon.core.designsystem.theme.WatermelonTheme
 import com.watermelon.core.navigation.Routes
 import com.watermelon.feature.player.MiniPlayer
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import com.watermelon.core.designsystem.layout.LocalMiniPlayerInset
+import com.watermelon.core.designsystem.layout.MiniPlayerFloatingHeight
 import com.watermelon.feature.player.PlayerViewModel
 import com.watermelon.app.screens.PremiumViewModel
 import com.watermelon.app.ads.AdManager
@@ -86,6 +95,7 @@ class MainActivity : ComponentActivity() {
 
     private val premiumViewModel: PremiumViewModel by viewModels()
     private var pendingDeepLink by mutableStateOf<android.net.Uri?>(null)
+    private var pendingShareImport by mutableStateOf(false)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -173,6 +183,7 @@ class MainActivity : ComponentActivity() {
             Routes.LOGIN
         }
         pendingDeepLink = intent?.data
+        handleShareIntent(intent)
 
         setContent {
             val context = LocalContext.current
@@ -191,12 +202,7 @@ class MainActivity : ComponentActivity() {
                 val info = com.watermelon.app.updater.AppUpdater.checkForUpdate(currentVersion)
                 if (info != null) {
                     updateInfo = info
-                    val prefs = context.getSharedPreferences("watermelon_prefs", MODE_PRIVATE)
-                    val lastNotifiedVersion = prefs.getString("last_notified_version", "")
-                    if (lastNotifiedVersion != info.version) {
-                        showUpdateNotification(context, info.version, info.changelog)
-                        prefs.edit().putString("last_notified_version", info.version).apply()
-                    }
+                    com.watermelon.app.updater.UpdateNotifier.notifyOnce(context, info)
                 }
             }
 
@@ -232,6 +238,13 @@ class MainActivity : ComponentActivity() {
                     val activity = LocalContext.current as MainActivity
                     val playerViewModel = hiltViewModel<PlayerViewModel>(activity)
 
+                    LaunchedEffect(pendingShareImport) {
+                        if (pendingShareImport) {
+                            navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
+                            pendingShareImport = false
+                        }
+                    }
+
                     LaunchedEffect(pendingDeepLink) {
                         pendingDeepLink?.let { uri ->
                             handleDeepLink(navController, uri, activity.authRepository, this)
@@ -242,10 +255,19 @@ class MainActivity : ComponentActivity() {
                     val currentBackStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = currentBackStackEntry?.destination?.route
 
-                    val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
-                    LaunchedEffect(playerState.isPlaying) {
+                    // Only the two fields the root needs. Collecting the whole player state here
+                    // recomposed the entire app 4x/second while playing (position ticks every 250ms).
+                    val isPlaying by remember(playerViewModel) {
+                        playerViewModel.uiState.map { it.isPlaying }.distinctUntilChanged()
+                    }.collectAsStateWithLifecycle(initialValue = false)
+                    val isSongActive by remember(playerViewModel) {
+                        playerViewModel.uiState.map {
+                            it.currentSongId.isNotBlank() || (it.isRadioStream && it.currentTitle.isNotBlank())
+                        }.distinctUntilChanged()
+                    }.collectAsStateWithLifecycle(initialValue = false)
+                    LaunchedEffect(isPlaying) {
                         val intent = Intent(activity, PlaybackService::class.java)
-                        if (playerState.isPlaying) {
+                        if (isPlaying) {
                             try {
                                 activity.startForegroundService(intent)
                             } catch (e: Exception) {
@@ -266,244 +288,94 @@ class MainActivity : ComponentActivity() {
                         Routes.HOME,
                         Routes.RADIO,
                         Routes.SEARCH,
-                        Routes.LIBRARY,
-                        Routes.PREMIUM
+                        Routes.LIBRARY
                     )
+
+                    val showMiniPlayer = showBottomNav && isSongActive && currentRoute != Routes.PLAYER
+                    // Real drawn height of the bottom bar (incl. gesture area), measured rather than
+                    // taken from Scaffold padding, so the floating mini-player sits exactly above it.
+                    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+                    val bottomBarHeight = with(LocalDensity.current) {
+                        if (showBottomNav) bottomBarHeightPx.toDp() else 0.dp
+                    }
 
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
                         bottomBar = {
                             if (showBottomNav) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    // A real track is loaded only when the player has a song id —
-                                    // checking title/artist alone keeps stale strings around and was
-                                    // the source of the blank overlay above the bottom nav.
-                                    val isSongActive = playerState.currentSongId.isNotBlank() ||
-                                        (playerState.isRadioStream && playerState.currentTitle.isNotBlank())
-                                    AnimatedVisibility(
-                                        visible = isSongActive && currentRoute != Routes.PLAYER,
-                                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                                    ) {
-                                        MiniPlayer(
-                                            onClick = { navController.navigate(Routes.PLAYER) },
-                                            viewModel = playerViewModel
-                                        )
-                                    }
-                                    BottomNavBar(
-                                        currentRoute = currentRoute,
-                                        onNavigate = { route ->
-                                            if (currentRoute != route) {
-                                                navController.navigate(route) {
-                                                    popUpTo(navController.graph.getStartDestination()) {
-                                                        saveState = true
-                                                    }
-                                                    launchSingleTop = true
-                                                    restoreState = true
+                                BottomNavBar(
+                                    modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
+                                    currentRoute = currentRoute,
+                                    onNavigate = { route ->
+                                        if (currentRoute != route) {
+                                            navController.navigate(route) {
+                                                popUpTo(navController.graph.getStartDestination()) {
+                                                    saveState = true
                                                 }
+                                                launchSingleTop = true
+                                                restoreState = true
                                             }
                                         }
+                                    }
+                                )
+                            }
+                        }
+                    ) { padding ->
+                        // The mini-player floats over the screen (not part of the bottom bar), so
+                        // content scrolls behind it and shows through the gap above the bottom nav.
+                        CompositionLocalProvider(
+                            LocalMiniPlayerInset provides if (showMiniPlayer) MiniPlayerFloatingHeight else 0.dp
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                WatermelonNavHost(
+                                    navController = navController,
+                                    playerViewModel = playerViewModel,
+                                    // Keep screens above the bottom nav only; the mini-player overlays them.
+                                    // consumeWindowInsets: the bottom bar already covers the gesture area, so
+                                    // screens' own Scaffolds must not reserve it again (that left a black strip).
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = maxOf(bottomBarHeight, padding.calculateBottomPadding()))
+                                        .consumeWindowInsets(PaddingValues(bottom = maxOf(bottomBarHeight, padding.calculateBottomPadding()))),
+                                    startDestination = startDestination,
+                                    onOnboardingComplete = {
+                                        prefs.edit().putBoolean("has_seen_onboarding", true).apply()
+                                    },
+                                    onStartCheckout = { orderIdAndSessionId, amount, label ->
+                                        startCashfreeCheckout(orderIdAndSessionId)
+                                    }
+                                )
+                                AnimatedVisibility(
+                                    visible = showMiniPlayer,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = bottomBarHeight + 6.dp),
+                                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                                ) {
+                                    MiniPlayer(
+                                        onClick = { navController.navigate(Routes.PLAYER) },
+                                        viewModel = playerViewModel
                                     )
                                 }
                             }
                         }
-                    ) { padding ->
-                        WatermelonNavHost(
-                            navController = navController,
-                            playerViewModel = playerViewModel,
-                            modifier = Modifier.fillMaxSize(),
-                            startDestination = startDestination,
-                            onOnboardingComplete = {
-                                prefs.edit().putBoolean("has_seen_onboarding", true).apply()
-                            },
-                            onStartCheckout = { orderIdAndSessionId, amount, label ->
-                                startCashfreeCheckout(orderIdAndSessionId)
-                            }
-                        )
 
-                        // Render updater dialogs
+                        // Update pop-up
                         updateInfo?.let { info ->
-                            androidx.compose.ui.window.Dialog(
-                                onDismissRequest = {
-                                    if (!isDownloading) updateInfo = null
-                                }
-                            ) {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surface
-                                    ),
-                                    elevation = CardDefaults.cardElevation(8.dp)
-                                ) {
-                                    Column {
-                                        // Gradient header
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(
-                                                    Brush.horizontalGradient(
-                                                        listOf(
-                                                            Color(0xFFDC2626),
-                                                            Color(0xFFEF4444),
-                                                            Color(0xFFF87171)
-                                                        )
-                                                    )
-                                                )
-                                                .padding(24.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text(
-                                                    text = "🍉",
-                                                    fontSize = 40.sp
-                                                )
-                                                Spacer(modifier = Modifier.height(8.dp))
-                                                Text(
-                                                    text = "New Update Available!",
-                                                    style = MaterialTheme.typography.titleLarge.copy(
-                                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                                        color = Color.White
-                                                    )
-                                                )
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Surface(
-                                                    color = Color.White.copy(alpha = 0.2f),
-                                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "${BuildConfig.VERSION_NAME} → ${info.version}",
-                                                        style = MaterialTheme.typography.labelLarge.copy(
-                                                            color = Color.White,
-                                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                                                        ),
-                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // Content
-                                        Column(
-                                            modifier = Modifier.padding(20.dp)
-                                        ) {
-                                            if (info.changelog.isNotBlank()) {
-                                                Text(
-                                                    text = "What's New",
-                                                    style = MaterialTheme.typography.titleSmall.copy(
-                                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Spacer(modifier = Modifier.height(8.dp))
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .heightIn(max = 140.dp)
-                                                        .background(
-                                                            MaterialTheme.colorScheme.surfaceVariant,
-                                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
-                                                        )
-                                                        .padding(14.dp)
-                                                ) {
-                                                    androidx.compose.foundation.lazy.LazyColumn {
-                                                        item {
-                                                            Text(
-                                                                text = info.changelog,
-                                                                style = MaterialTheme.typography.bodyMedium,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                Spacer(modifier = Modifier.height(16.dp))
-                                            }
-
-                                            // Download progress
-                                            if (isDownloading) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = "Downloading...",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                    Text(
-                                                        text = "${downloadProgress ?: 0}%",
-                                                        style = MaterialTheme.typography.titleMedium.copy(
-                                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                                            color = Color(0xFFDC2626)
-                                                        )
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.height(8.dp))
-                                                LinearProgressIndicator(
-                                                    progress = { (downloadProgress ?: 0) / 100f },
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(8.dp)
-                                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)),
-                                                    color = Color(0xFFDC2626),
-                                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                                )
-                                                Spacer(modifier = Modifier.height(16.dp))
-                                            }
-
-                                            // Action buttons
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                if (isDownloading) {
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            downloadJob?.cancel()
-                                                            isDownloading = false
-                                                            downloadProgress = null
-                                                        },
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(48.dp),
-                                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                                                        border = androidx.compose.foundation.BorderStroke(
-                                                            1.dp, MaterialTheme.colorScheme.error
-                                                        )
-                                                    ) {
-                                                        Text("Cancel", color = MaterialTheme.colorScheme.error)
-                                                    }
-                                                } else {
-                                                    OutlinedButton(
-                                                        onClick = { updateInfo = null },
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(48.dp),
-                                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-                                                    ) {
-                                                        Text("Later")
-                                                    }
-                                                    Button(
-                                                        onClick = { startDownloadFlow(info) },
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(48.dp),
-                                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                                                        colors = ButtonDefaults.buttonColors(
-                                                            containerColor = Color(0xFFDC2626)
-                                                        )
-                                                    ) {
-                                                        Text("Update Now")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            com.watermelon.app.updater.UpdateDialog(
+                                info = info,
+                                currentVersion = BuildConfig.VERSION_NAME,
+                                isDownloading = isDownloading,
+                                downloadProgress = downloadProgress,
+                                onUpdate = { startDownloadFlow(info) },
+                                onCancelDownload = {
+                                    downloadJob?.cancel()
+                                    isDownloading = false
+                                    downloadProgress = null
+                                },
+                                onLater = { updateInfo = null }
+                            )
                         }
 
                         if (showPermissionDialog) {
@@ -564,7 +436,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         pendingDeepLink = intent?.data
+        handleShareIntent(intent)
         handlePaymentIntent(intent)
+    }
+
+    /** "Share → Watermelon" from the YouTube / Spotify app opens the Library import dialog. */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        val link = com.watermelon.domain.importer.PlaylistLinks.findSupportedLink(text)
+        if (link == null) {
+            android.widget.Toast.makeText(
+                this, "Share a playlist, album or song link from YouTube or Spotify", android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        com.watermelon.domain.importer.PlaylistLinks.pendingImport.value = link
+        pendingShareImport = true
     }
 
     private fun handlePaymentIntent(intent: Intent?) {
@@ -675,51 +563,6 @@ class MainActivity : ComponentActivity() {
         notificationManager.notify(notificationId, builder.build())
     }
 
-    private fun showUpdateNotification(context: Context, version: String, changelog: String) {
-        val channelId = "watermelon_updates_v2"
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.watermelon_tone}")
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "App Updates"
-            val descriptionText = "Notifications for new Watermelon app releases"
-            val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(channelId, name, importance).apply {
-                description = descriptionText
-                enableLights(true)
-                enableVibration(true)
-                val audioAttributes = AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .build()
-                setSound(soundUri, audioAttributes)
-            }
-            notificationManager.createNotificationChannel(channel)
-        }
-
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context, 
-            0, 
-            intent, 
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val builder = androidx.core.app.NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("New Version Available! 🍉")
-            .setContentText("Version $version is available. Check out the new updates!")
-            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle()
-                .bigText("Version $version is now available.\n\nUpdates:\n$changelog"))
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
-            .setSound(soundUri)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-
-        notificationManager.notify(999, builder.build())
-    }
 }
 
 
@@ -739,6 +582,13 @@ private fun handleDeepLink(
                     popUpTo(0) { inclusive = true }
                 }
             }
+        }
+        // Blend invite: watermelon://blend/<userId> or https://…/blend/<userId>
+        (uri.scheme == "watermelon" && uri.host == "blend") ||
+            (uri.scheme == "https" && uri.host == "watermelon-api-oxx2.onrender.com" && uri.path?.startsWith("/blend/") == true) -> {
+            val partnerId = com.watermelon.domain.importer.PlaylistLinks.blendPartnerId(uri.toString()) ?: return
+            com.watermelon.domain.importer.PlaylistLinks.pendingBlend.value = partnerId
+            navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
         }
         uri.scheme == "watermelon" && uri.host == "playlist" -> {
             val id = uri.lastPathSegment ?: return

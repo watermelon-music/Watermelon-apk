@@ -239,6 +239,7 @@ fun WatermelonNavHost(
         }
         composable(Routes.PREMIUM) {
             PremiumScreen(
+                onBack = { navController.popBackStack() },
                 onStartCheckout = onStartCheckout
             )
         }

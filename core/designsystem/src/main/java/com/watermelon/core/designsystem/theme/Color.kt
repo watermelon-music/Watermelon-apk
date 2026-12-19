@@ -8,11 +8,12 @@ val WatermelonRedDark = Color(0xFFB91C1C)
 val WatermelonRedLight = Color(0xFFFEE2E2)
 val WatermelonRedMuted = Color(0xFFFCA5A5)
 
-// Dark theme - pure black + red
-val DarkBackground = Color(0xFF000000)
-val DarkSurface = Color(0xFF0A0A0A)
-val DarkSurfaceVariant = Color(0xFF141414)
-val DarkSurfaceElevated = Color(0xFF1A1A1A)
+// Dark theme - OLED dark grey + red (artwork reads better on #0F0F0F than pure black;
+// the AMOLED theme keeps true black).
+val DarkBackground = Color(0xFF0F0F0F)
+val DarkSurface = Color(0xFF161616)
+val DarkSurfaceVariant = Color(0xFF1F1F1F)
+val DarkSurfaceElevated = Color(0xFF272727)
 val DarkOnBackground = Color(0xFFFAFAFA)
 val DarkOnSurface = Color(0xFFE4E4E7)
 val DarkOnSurfaceVariant = Color(0xFFA1A1AA)

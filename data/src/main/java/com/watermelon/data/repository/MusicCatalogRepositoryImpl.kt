@@ -390,6 +390,9 @@ class MusicCatalogRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun searchOnDevice(query: String): List<Song> =
+        runCatching { fetchSearchFromYouTube(query) }.getOrDefault(emptyList())
+
     private suspend fun fetchSearchFromYouTube(query: String): List<Song> = withContext(Dispatchers.IO) {
         extractorMutex.withLock {
             initializer.ensureInitialized()

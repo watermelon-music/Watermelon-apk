@@ -70,8 +70,8 @@ class PlaylistDetailViewModel @Inject constructor(
                 description = playlist.description,
                 coverUrl = playlist.coverUrl
             ).onSuccess { newPlaylist ->
-                playlist.songs.forEach { playlistSong ->
-                    val song = Song(
+                val songs = playlist.songs.map { playlistSong ->
+                    Song(
                         id = playlistSong.songId,
                         title = playlistSong.title,
                         artistId = "",
@@ -84,8 +84,8 @@ class PlaylistDetailViewModel @Inject constructor(
                         genre = "",
                         releaseDate = ""
                     )
-                    playlistRepository.addSongToPlaylist(newPlaylist.id, song)
                 }
+                playlistRepository.addSongsToPlaylist(newPlaylist.id, songs)
                 loadPlaylist(newPlaylist.id)
             }
         }

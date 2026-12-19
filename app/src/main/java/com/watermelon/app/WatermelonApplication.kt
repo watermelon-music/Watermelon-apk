@@ -1,6 +1,10 @@
 package com.watermelon.app
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import coil.decode.SvgDecoder
 import coil.Coil
 import coil.ImageLoader
@@ -15,15 +19,25 @@ import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.ktx.remoteConfig
 import com.google.firebase.remoteconfig.ktx.remoteConfigSettings
 import com.watermelon.app.config.KillSwitchConfig
+import com.watermelon.data.work.DailyMixWorker
+import com.watermelon.domain.repository.DailyMixRepository
 import com.yausername.youtubedl_android.YoutubeDL
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import javax.inject.Inject
 
 @HiltAndroidApp
 class WatermelonApplication : Application() {
+
+    @Inject
+    lateinit var dailyMixRepository: DailyMixRepository
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         @Volatile
@@ -62,16 +76,52 @@ class WatermelonApplication : Application() {
         Firebase.analytics.setAnalyticsCollectionEnabled(true)
         initRemoteConfig()
 
+        initDailyMix()
+        com.watermelon.app.updater.UpdateCheckWorker.schedule(this)
+
         // YoutubeDL init off main thread — prevents ANR at startup.
         Thread {
             runCatching {
                 YoutubeDL.getInstance().init(this@WatermelonApplication)
-                // Note: updateYoutubeDL() is NOT called at startup to avoid slow network calls.
-                // It is triggered lazily only when a stream extraction fails.
                 ytDlpReady = true
                 Timber.i("YoutubeDL initialized in background")
+                updateYtDlpIfDue()
             }.onFailure { Timber.e(it, "YoutubeDL init failed") }
         }.start()
+    }
+
+    /**
+     * Daily mix triggers: a WorkManager job each morning, every app start, and each
+     * phone unlock while the app is alive. refreshIfDue() does real work once a day.
+     */
+    private fun initDailyMix() {
+        DailyMixWorker.schedule(this)
+        appScope.launch {
+            delay(3_000) // let startup and the first screen finish first
+            dailyMixRepository.refreshIfDue()
+        }
+        runCatching {
+            registerReceiver(object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    appScope.launch { dailyMixRepository.refreshIfDue() }
+                }
+            }, IntentFilter(Intent.ACTION_USER_PRESENT))
+        }.onFailure { Timber.w(it, "Unlock receiver not registered") }
+    }
+
+    /**
+     * The yt-dlp bundled in the APK goes stale as YouTube changes, so refresh it at most
+     * once a day. Runs on the yt-dlp init thread; failures only mean we keep the old copy.
+     */
+    private fun updateYtDlpIfDue() {
+        val prefs = getSharedPreferences("ytdlp_update", MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("last_check", 0L) < 24 * 60 * 60 * 1000L) return
+        runCatching {
+            val status = YoutubeDL.getInstance().updateYoutubeDL(this, YoutubeDL.UpdateChannel.STABLE)
+            prefs.edit().putLong("last_check", now).apply()
+            Timber.i("yt-dlp update: $status (version ${YoutubeDL.getInstance().version(this)})")
+        }.onFailure { Timber.w(it, "yt-dlp update failed") }
     }
 
     private fun initRemoteConfig() {

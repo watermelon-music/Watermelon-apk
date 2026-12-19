@@ -4,17 +4,38 @@ import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.ExoPlayer
+import com.watermelon.data.di.AudioCacheHolder
 import com.watermelon.domain.repository.StreamingRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
 import java.util.concurrent.CopyOnWriteArrayList
 
+@UnstableApi
 @Singleton
 class StreamingRepositoryImpl @Inject constructor(
-    private val player: ExoPlayer
+    private val player: ExoPlayer,
+    private val audioCache: AudioCacheHolder
 ) : StreamingRepository {
+
+    private companion object {
+        /** ~30s of audio at 128 kbps — enough for the next song to start without waiting. */
+        const val PRELOAD_BYTES = 512L * 1024
+        const val CACHE_KEY_PREFIX = "song:"
+        const val EXTRA_SONG_ID = "watermelon.songId"
+        const val EXTRA_SOURCE_URL = "watermelon.sourceUrl"
+    }
 
     private val listeners = CopyOnWriteArrayList<StreamingRepository.Callback>()
     private val listener = object : Player.Listener {
@@ -72,16 +93,25 @@ class StreamingRepositoryImpl @Inject constructor(
         player.addListener(listener)
     }
 
-    override fun play(url: String, title: String, artist: String, artworkUrl: String) {
+    override fun play(url: String, title: String, artist: String, artworkUrl: String, cacheKey: String?, sourceUrl: String?) {
         val metadata = MediaMetadata.Builder()
             .setTitle(title.takeIf { it.isNotBlank() })
             .setArtist(artist.takeIf { it.isNotBlank() })
             .setArtworkUri(artworkUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) })
+            .setExtras(android.os.Bundle().apply {
+                putString(EXTRA_SONG_ID, cacheKey)
+                putString(EXTRA_SOURCE_URL, sourceUrl)
+            })
             .build()
 
         val mediaItem = MediaItem.Builder()
             .setUri(url)
             .setMediaMetadata(metadata)
+            .apply {
+                if (!cacheKey.isNullOrBlank() && audioCache.cache != null) {
+                    setCustomCacheKey(CACHE_KEY_PREFIX + cacheKey)
+                }
+            }
             .build()
 
         runCatching {
@@ -91,6 +121,41 @@ class StreamingRepositoryImpl @Inject constructor(
         player.setMediaItem(mediaItem)
         player.prepare()
         player.play()
+    }
+
+    override suspend fun preload(url: String, cacheKey: String) {
+        val factory = audioCache.cacheDataSourceFactory ?: return
+        if (cacheKey.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) return
+        withContext(Dispatchers.IO) {
+            val dataSpec = DataSpec.Builder()
+                .setUri(url)
+                .setKey(CACHE_KEY_PREFIX + cacheKey)
+                .setLength(PRELOAD_BYTES)
+                .build()
+            val writer = CacheWriter(factory.createDataSource(), dataSpec, null, null)
+            currentCoroutineContext()[Job]?.invokeOnCompletion { writer.cancel() }
+            try {
+                runInterruptible { writer.cache() }
+                Timber.d("Preloaded $cacheKey")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Preloading is only a speed-up; never let it surface as an error.
+                Timber.w(e, "Preload failed for $cacheKey")
+            }
+        }
+    }
+
+    override fun nowPlaying(): StreamingRepository.NowPlaying? {
+        val item = player.currentMediaItem ?: return null
+        val meta = item.mediaMetadata
+        return StreamingRepository.NowPlaying(
+            songId = meta.extras?.getString(EXTRA_SONG_ID)?.takeIf { it.isNotBlank() },
+            sourceUrl = meta.extras?.getString(EXTRA_SOURCE_URL),
+            title = meta.title?.toString().orEmpty(),
+            artist = meta.artist?.toString().orEmpty(),
+            artworkUrl = meta.artworkUri?.toString().orEmpty()
+        )
     }
 
     override fun pause() = player.pause()

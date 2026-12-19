@@ -17,8 +17,16 @@ data class RadioStation(
 
 data class RadioCountry(
     val name: String,
-    val stationcount: Int
-)
+    val stationcount: Int,
+    /** ISO 3166-1 alpha-2, e.g. "IN"; empty if unknown. */
+    val code: String = ""
+) {
+    /** Flag emoji built from the country code (regional indicator symbols), or a globe. */
+    val flag: String
+        get() = if (code.length == 2 && code.all { it in 'A'..'Z' }) {
+            String(Character.toChars(0x1F1E6 + (code[0] - 'A'))) + String(Character.toChars(0x1F1E6 + (code[1] - 'A')))
+        } else "\uD83C\uDF10"
+}
 
 data class RadioLanguage(
     val name: String,

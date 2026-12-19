@@ -19,7 +19,8 @@ data class Playlist(
     val isPublic: Boolean = false,
     val shareCount: Long = 0,
     val saveCount: Long = 0,
-    val copyCount: Long = 0
+    val copyCount: Long = 0,
+    val source: PlaylistSource = PlaylistSource.CREATED
 ) : Parcelable
 
 @Serializable

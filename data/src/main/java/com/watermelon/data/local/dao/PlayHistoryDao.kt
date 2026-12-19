@@ -17,6 +17,12 @@ interface PlayHistoryDao {
     @Query("SELECT * FROM play_history WHERE songId = :songId ORDER BY playedAt DESC")
     suspend fun getForSong(songId: String): List<PlayHistoryEntity>
 
+    @Query("SELECT * FROM play_history WHERE playedAt >= :from AND playedAt < :to ORDER BY playedAt")
+    suspend fun getBetween(from: Long, to: Long): List<PlayHistoryEntity>
+
+    @Query("DELETE FROM play_history WHERE playedAt < :before")
+    suspend fun deleteOlderThan(before: Long): Int
+
     @Query("DELETE FROM play_history")
     suspend fun clearAll()
 }

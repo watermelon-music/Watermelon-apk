@@ -2,6 +2,9 @@
 
 package com.watermelon.feature.home
 
+import com.watermelon.core.designsystem.component.WatermelonSectionHeader
+import com.watermelon.core.designsystem.component.pressable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -195,19 +198,27 @@ fun HomeScreenContent(
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                     if (user != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(user.avatarUrl ?: "")
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "Profile",
+                        // 48dp touch target around the 36dp avatar.
+                        Box(
                             modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(36.dp)
+                                .padding(end = 4.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .clickable(onClick = onProfileClick),
-                            contentScale = ContentScale.Crop
-                        )
+                                .clickable(onClickLabel = "Open profile", onClick = onProfileClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(user.avatarUrl ?: "")
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Profile",
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -217,13 +228,14 @@ fun HomeScreenContent(
         }
     ) { padding ->
         LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
             // ── HERO CAROUSEL ──
             if (uiState.trendingMusic.isNotEmpty()) {
-                item {
+                item(key = "hero") {
                     HeroCarousel(
                         songs = uiState.trendingMusic.take(5),
                         onSongClick = { song -> onSongClick(song, uiState.trendingMusic) }
@@ -231,9 +243,26 @@ fun HomeScreenContent(
                 }
             }
 
+            // ── MADE FOR YOU (built on-device from yesterday's listening) ──
+            uiState.dailyMix?.takeIf { it.songs.isNotEmpty() }?.let { mix ->
+                item(key = "daily_mix") {
+                    WatermelonSectionHeader(
+                        title = "Made for You",
+                        subtitle = buildString {
+                            append("From ${mix.playsAnalyzed} plays yesterday")
+                            if (mix.topArtists.isNotEmpty()) {
+                                append(" · ")
+                                append(mix.topArtists.joinToString())
+                            }
+                        }
+                    )
+                    SongHorizontalRow(songs = mix.songs, onSongClick = onSongClick)
+                }
+            }
+
             // ── TOP HITS ──
             if (uiState.trendingMusic.isNotEmpty()) {
-                item {
+                item(key = "top_hits") {
                     SectionHeader(title = "Top Hits")
                     SongHorizontalRow(songs = uiState.trendingMusic.take(8), onSongClick = onSongClick)
                 }
@@ -241,7 +270,7 @@ fun HomeScreenContent(
 
             // ── CONTINUE LISTENING ──
             if (uiState.recentlyPlayed.isNotEmpty()) {
-                item {
+                item(key = "continue") {
                     SectionHeader(title = "Continue Listening")
                     SongHorizontalRow(
                         songs = uiState.recentlyPlayed,
@@ -252,7 +281,7 @@ fun HomeScreenContent(
 
             // ── FEATURED ARTISTS ──
             if (uiState.trendingArtists.isNotEmpty()) {
-                item {
+                item(key = "artists") {
                     SectionHeader(title = "Featured Artists")
                     FeaturedArtistsRow(
                         artists = uiState.trendingArtists.take(6),
@@ -264,7 +293,7 @@ fun HomeScreenContent(
             // ── GENRE SECTIONS ──
             genreSections(uiState, onSongClick)
 
-            item { Spacer(modifier = Modifier.height(120.dp)) }
+            item(key = "bottom_space") { Spacer(modifier = Modifier.height(WatermelonSpacing.lg)) }
         }
     }
 }
@@ -275,14 +304,12 @@ fun HomeScreenContent(
 @Composable
 private fun HeroCarousel(songs: List<Song>, onSongClick: (Song) -> Unit) {
     val pagerState = rememberPagerState(pageCount = { songs.size })
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(pagerState.currentPage) {
+    // Auto-advance every 4s, but never while the user is dragging the carousel.
+    val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(pagerState.currentPage, isDragged) {
+        if (isDragged || songs.size < 2) return@LaunchedEffect
         delay(4000)
-        scope.launch {
-            val next = (pagerState.currentPage + 1) % songs.size
-            pagerState.animateScrollToPage(next)
-        }
+        pagerState.animateScrollToPage((pagerState.currentPage + 1) % songs.size)
     }
 
     Column {
@@ -299,7 +326,7 @@ private fun HeroCarousel(songs: List<Song>, onSongClick: (Song) -> Unit) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable { onSongClick(song) }
+                    .pressable(onClickLabel = "Play ${song.title}") { onSongClick(song) }
             ) {
                 AsyncImage(
                     model = song.coverUrl,
@@ -715,17 +742,8 @@ private fun FeaturedArtistsRow(
     artists: List<Artist>,
     onArtistClick: (Artist) -> Unit
 ) {
+    // No auto-scroll: a row that moves by itself every 2.5s is distracting and fights the user.
     val listState = rememberLazyListState()
-    LaunchedEffect(Unit) {
-        if (artists.size > 1) {
-            var current = 0
-            while (true) {
-                delay(2500)
-                current = (current + 1) % artists.size
-                listState.animateScrollToItem(current)
-            }
-        }
-    }
     val cardWidth = (LocalConfiguration.current.screenWidthDp.dp - 48.dp).coerceIn(260.dp, 340.dp)
     LazyRow(
         state = listState,
@@ -737,9 +755,9 @@ private fun FeaturedArtistsRow(
                 modifier = Modifier
                     .width(cardWidth)
                     .height(170.dp)
-                    .clickable { onArtistClick(artist) },
+                    .pressable(onClickLabel = "Open ${artist.name}") { onArtistClick(artist) },
                 shape = RoundedCornerShape(20.dp),
-                elevation = CardDefaults.cardElevation(4.dp),
+                elevation = CardDefaults.cardElevation(0.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -799,13 +817,13 @@ private fun FeaturedArtistsRow(
 // ═══════════════════════════════════════════════════════════
 fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<Song>) -> Unit) {
     if (uiState.bollywood.isNotEmpty()) {
-        item {
+        item(key = "genre_bollywood") {
             SectionHeader(title = "Bollywood")
             SongHorizontalRow(songs = uiState.bollywood, onSongClick = onSongClick)
         }
     }
     if (uiState.hollywood.isNotEmpty()) {
-        item {
+        item(key = "genre_hollywood") {
             SectionHeader(title = "Hollywood")
             SongHorizontalRow(songs = uiState.hollywood, onSongClick = onSongClick)
         }
@@ -816,13 +834,13 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
     }
 
     if (uiState.pop.isNotEmpty()) {
-        item {
+        item(key = "genre_pop") {
             SectionHeader(title = "Pop")
             SongHorizontalRow(songs = uiState.pop, onSongClick = onSongClick)
         }
     }
     if (uiState.rock.isNotEmpty()) {
-        item {
+        item(key = "genre_rock") {
             SectionHeader(title = "Rock")
             SongHorizontalRow(songs = uiState.rock, onSongClick = onSongClick)
         }
@@ -833,13 +851,13 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
     }
 
     if (uiState.jazz.isNotEmpty()) {
-        item {
+        item(key = "genre_jazz") {
             SectionHeader(title = "Jazz")
             SongHorizontalRow(songs = uiState.jazz, onSongClick = onSongClick)
         }
     }
     if (uiState.classical.isNotEmpty()) {
-        item {
+        item(key = "genre_classical") {
             SectionHeader(title = "Classical")
             SongHorizontalRow(songs = uiState.classical, onSongClick = onSongClick)
         }
@@ -850,13 +868,13 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
     }
 
     if (uiState.hiphop.isNotEmpty()) {
-        item {
+        item(key = "genre_hip_hop") {
             SectionHeader(title = "Hip Hop")
             SongHorizontalRow(songs = uiState.hiphop, onSongClick = onSongClick)
         }
     }
     if (uiState.electronic.isNotEmpty()) {
-        item {
+        item(key = "genre_electronic") {
             SectionHeader(title = "Electronic")
             SongHorizontalRow(songs = uiState.electronic, onSongClick = onSongClick)
         }
@@ -865,20 +883,7 @@ fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<S
 
 
 @Composable
-private fun SectionHeader(title: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
-        )
-    }
-}
+private fun SectionHeader(title: String) = WatermelonSectionHeader(title = title)
 
 @Composable
 private fun SongHorizontalRow(
@@ -890,58 +895,36 @@ private fun SongHorizontalRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
     ) {
-        items(songs, key = { it.id }) { song ->
+        items(songs, key = { it.id }, contentType = { "song_card" }) { song ->
             Column(
-                modifier = Modifier.width(cardWidth),
+                modifier = Modifier
+                    .width(cardWidth)
+                    .pressable(onClickLabel = "Play ${song.title}") { onSongClick(song, songs) },
                 horizontalAlignment = Alignment.Start
             ) {
-                Card(
+                // Artwork only: the title sits below instead of twice over the image.
+                AsyncImage(
+                    model = song.coverUrl,
+                    contentDescription = null,
                     modifier = Modifier
                         .size(cardWidth)
-                        .clickable { onSongClick(song, songs) },
-                    shape = RoundedCornerShape(12.dp),
-                    elevation = CardDefaults.cardElevation(2.dp)
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        AsyncImage(
-                            model = song.coverUrl,
-                            contentDescription = song.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))
-                                    )
-                                )
-                        )
-                        Text(
-                            text = song.title,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(8.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentScale = ContentScale.Crop
+                )
+                Spacer(modifier = Modifier.height(WatermelonSpacing.sm))
                 Text(
                     text = song.title,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = song.artistName,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

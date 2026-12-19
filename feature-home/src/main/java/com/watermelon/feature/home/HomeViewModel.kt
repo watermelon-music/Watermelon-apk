@@ -13,6 +13,8 @@ import com.watermelon.domain.repository.AuthRepository
 import com.watermelon.domain.model.Playlist
 import com.watermelon.domain.model.Song
 import com.watermelon.domain.repository.ArtistRepository
+import com.watermelon.domain.repository.DailyMix
+import com.watermelon.domain.repository.DailyMixRepository
 import com.watermelon.domain.repository.MusicCatalogRepository
 import com.watermelon.domain.repository.PlaylistRepository
 import com.watermelon.domain.repository.UserActionsRepository
@@ -40,6 +42,7 @@ class HomeViewModel @Inject constructor(
     private val artistRepository: ArtistRepository,
     private val watermelonRepository: WatermelonRepository,
     private val authRepository: AuthRepository,
+    private val dailyMixRepository: DailyMixRepository,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -68,6 +71,7 @@ class HomeViewModel @Inject constructor(
         warmUpBackend()
         observeRecentlyPlayed()
         observeFavorites()
+        observeDailyMix()
         loadHomeData()
         loadUser()
         loadPlaylists()
@@ -79,6 +83,12 @@ class HomeViewModel @Inject constructor(
         userActionsRepository.getRecentlyPlayed()
             .catch { emit(emptyList()) }
             .onEach { recent -> _uiState.update { it.copy(recentlyPlayed = recent) } }
+            .launchIn(viewModelScope)
+    }
+
+    private fun observeDailyMix() {
+        dailyMixRepository.dailyMix
+            .onEach { mix -> _uiState.update { it.copy(dailyMix = mix) } }
             .launchIn(viewModelScope)
     }
 
@@ -311,6 +321,7 @@ class HomeViewModel @Inject constructor(
 data class HomeUiState(
     val welcomeMessage: String = "Welcome back",
     val recentlyPlayed: List<Song> = emptyList(),
+    val dailyMix: DailyMix? = null,
     val favorites: List<Song> = emptyList(),
     val trendingMusic: List<Song> = emptyList(),
     val bollywood: List<Song> = emptyList(),

@@ -1,0 +1,306 @@
+package com.watermelon.feature.library
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.watermelon.core.designsystem.component.logoRes
+import com.watermelon.core.designsystem.component.pressable
+import com.watermelon.core.designsystem.theme.WatermelonRed
+import com.watermelon.core.designsystem.theme.WatermelonSpacing
+import com.watermelon.domain.importer.PlaylistLinks
+import com.watermelon.domain.model.PlaylistSource
+
+private val importSources = listOf(PlaylistSource.SPOTIFY, PlaylistSource.YOUTUBE, PlaylistSource.YTMUSIC)
+
+/** "+" menu: Blend · Create playlist · Import playlist. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewPlaylistSheet(
+    createdCount: Int,
+    onBlend: () -> Unit,
+    onCreate: () -> Unit,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = WatermelonSpacing.md)) {
+            Text(
+                "New playlist",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.padding(horizontal = WatermelonSpacing.lg, vertical = WatermelonSpacing.sm)
+            )
+            val limitText = "$createdCount of ${PlaylistSource.CREATED_LIMIT} used"
+            SheetOption(
+                icon = Icons.Filled.Groups,
+                title = "Blend",
+                subtitle = "Mix your taste with a friend's · $limitText",
+                onClick = onBlend
+            )
+            SheetOption(
+                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                title = "Create playlist",
+                subtitle = "Start an empty playlist · $limitText",
+                onClick = onCreate
+            )
+            SheetOption(
+                icon = Icons.Filled.Link,
+                title = "Import playlist",
+                subtitle = "Unlimited · from Spotify, YouTube or YouTube Music",
+                onClick = onImport,
+                trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        importSources.forEach { src ->
+                            src.logoRes()?.let { Image(painterResource(it), contentDescription = src.label, modifier = Modifier.size(20.dp)) }
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetOption(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick)
+            .padding(horizontal = WatermelonSpacing.lg, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) { Icon(icon, contentDescription = null, tint = WatermelonRed) }
+        Spacer(Modifier.width(WatermelonSpacing.md))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        trailing()
+    }
+}
+
+/** Import: source logos, paste field with live link detection, and the Import action. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ImportPlaylistSheet(
+    text: String,
+    onTextChange: (String) -> Unit,
+    isImporting: Boolean,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    val detected = remember(text) { PlaylistLinks.detectSource(text) }
+    ModalBottomSheet(
+        onDismissRequest = { if (!isImporting) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            Modifier.navigationBarsPadding().padding(horizontal = WatermelonSpacing.lg).padding(bottom = WatermelonSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
+        ) {
+            Text("Import playlist", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+
+            // Source logos; the one matching the pasted link lights up.
+            Row(horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm)) {
+                importSources.forEach { src ->
+                    val active = detected == src
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .border(
+                                BorderStroke(1.dp, if (active) WatermelonRed else MaterialTheme.colorScheme.outlineVariant),
+                                RoundedCornerShape(50)
+                            )
+                            .background(if (active) WatermelonRed.copy(alpha = 0.12f) else Color.Transparent)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        src.logoRes()?.let { Image(painterResource(it), contentDescription = null, modifier = Modifier.size(18.dp)) }
+                        Spacer(Modifier.width(6.dp))
+                        Text(src.label, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = text,
+                onValueChange = onTextChange,
+                placeholder = { Text("Paste a playlist, album or song link") },
+                singleLine = true,
+                enabled = !isImporting,
+                isError = text.isNotBlank() && detected == null,
+                trailingIcon = {
+                    IconButton(onClick = { clipboard.getText()?.text?.let(onTextChange) }) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = "Paste")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            AnimatedContent(targetState = Triple(isImporting, text.isBlank(), detected), label = "importStatus") { (importing, blank, src) ->
+                when {
+                    importing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = WatermelonRed)
+                        Spacer(Modifier.width(WatermelonSpacing.sm))
+                        Text("Importing… big playlists take a few seconds", style = MaterialTheme.typography.bodySmall)
+                    }
+                    blank -> Text(
+                        "Spotify: public playlists, up to 100 songs · YouTube & YouTube Music: up to 1000 songs",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    src != null -> StatusLine(Icons.Filled.CheckCircle, "${src.label} link detected", Color(0xFF22C55E))
+                    else -> StatusLine(Icons.Filled.ErrorOutline, "Not a Spotify, YouTube or YouTube Music playlist link", MaterialTheme.colorScheme.error)
+                }
+            }
+
+            Button(
+                onClick = onImport,
+                enabled = detected != null && !isImporting,
+                colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) { Text(if (detected != null) "Import from ${detected.label}" else "Import") }
+        }
+    }
+}
+
+/** Blend: share an invite link, or paste a friend's link to create the Blend. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BlendSheet(
+    joinText: String,
+    onJoinTextChange: (String) -> Unit,
+    isBlending: Boolean,
+    onShareInvite: () -> Unit,
+    onJoin: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    val valid = remember(joinText) { PlaylistLinks.blendPartnerId(joinText) != null }
+    ModalBottomSheet(
+        onDismissRequest = { if (!isBlending) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            Modifier.navigationBarsPadding().padding(horizontal = WatermelonSpacing.lg).padding(bottom = WatermelonSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(WatermelonRed), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Groups, contentDescription = null, tint = Color.White)
+                }
+                Spacer(Modifier.width(WatermelonSpacing.md))
+                Column {
+                    Text("Blend", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+                    Text(
+                        "One playlist from your favorites and a friend's",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OutlinedButton(onClick = onShareInvite, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Icon(Icons.Filled.Share, contentDescription = null)
+                Spacer(Modifier.width(WatermelonSpacing.sm))
+                Text("Invite a friend")
+            }
+
+            HorizontalDivider()
+            Text("Got an invite?", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+            OutlinedTextField(
+                value = joinText,
+                onValueChange = onJoinTextChange,
+                placeholder = { Text("Paste your friend's Blend link") },
+                singleLine = true,
+                enabled = !isBlending,
+                isError = joinText.isNotBlank() && !valid,
+                trailingIcon = {
+                    IconButton(onClick = { clipboard.getText()?.text?.let(onJoinTextChange) }) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = "Paste")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = onJoin,
+                enabled = valid && !isBlending,
+                colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) {
+                if (isBlending) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(WatermelonSpacing.sm))
+                    Text("Mixing your music…")
+                } else {
+                    Text("Create Blend")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(icon: ImageVector, text: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}

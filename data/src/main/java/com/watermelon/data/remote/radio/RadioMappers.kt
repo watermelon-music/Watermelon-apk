@@ -19,6 +19,7 @@ fun RadioStationDto.toDomain(): RadioStation = RadioStation(
     votes = votes
 )
 
-fun RadioCountry.toDomain(): DomainRadioCountry = DomainRadioCountry(name = name, stationcount = stationcount)
+fun RadioCountry.toDomain(): DomainRadioCountry =
+    DomainRadioCountry(name = name, stationcount = stationcount, code = iso_3166_1.orEmpty().uppercase())
 
 fun RadioLanguage.toDomain(): DomainRadioLanguage = DomainRadioLanguage(name = name, stationcount = stationcount)

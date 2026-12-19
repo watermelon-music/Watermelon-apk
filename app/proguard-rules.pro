@@ -13,7 +13,8 @@
 -keep @dagger.hilt.android.AndroidEntryPoint class * { *; }
 
 # ── Jetpack Compose ─────────────────────────────────────────────────────────
--keep class androidx.compose.** { *; }
+# Compose ships its own consumer rules; keeping all of androidx.compose blocks R8 from
+# optimizing it, which is most of R8's performance benefit for a Compose app.
 -keepclassmembers class * extends androidx.lifecycle.ViewModel {
     <init>(...);
 }
@@ -60,6 +61,16 @@
 # ── NewPipe Extractor ───────────────────────────────────────────────────────
 -keep class org.schabi.newpipe.** { *; }
 -dontwarn org.schabi.newpipe.**
+# NewPipe runs YouTube's player JS with Rhino and parses with nanojson / jsoup (reflection).
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.mozilla.classfile.**
+-keep class com.grack.nanojson.** { *; }
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**
+-dontwarn javax.script.**
+-dontwarn java.beans.**
 
 # ── App Models (prevent stripping data classes used in serialization) ────────
 -keep class com.watermelon.domain.model.** { *; }
@@ -78,3 +89,6 @@
 -keepattributes Exceptions
 -keepattributes EnclosingMethod
 -keepattributes InnerClasses
+
+# ── SLF4J (optional binder referenced by Ktor) ──────────────────────────────
+-dontwarn org.slf4j.impl.StaticLoggerBinder

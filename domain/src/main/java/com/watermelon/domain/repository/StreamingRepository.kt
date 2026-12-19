@@ -1,7 +1,38 @@
 package com.watermelon.domain.repository
 
 interface StreamingRepository {
-    fun play(url: String, title: String = "", artist: String = "", artworkUrl: String = "")
+    /**
+     * @param cacheKey stable id for the song (e.g. YouTube video id). When set, the audio is
+     * kept in the on-disk cache under this key so replays and preloads hit the cache even
+     * though stream URLs change. Leave null for live radio and local files.
+     */
+    fun play(
+        url: String,
+        title: String = "",
+        artist: String = "",
+        artworkUrl: String = "",
+        cacheKey: String? = null,
+        sourceUrl: String? = null
+    )
+
+    /**
+     * What the shared player is currently loaded with, or null if nothing. Lets a freshly
+     * created screen (e.g. app reopened from the media notification) show the playing song.
+     */
+    fun nowPlaying(): NowPlaying?
+
+    data class NowPlaying(
+        /** Song id passed as cacheKey to [play]; null for radio and local files. */
+        val songId: String?,
+        /** The original (pre-extraction) URL passed to [play], if any. */
+        val sourceUrl: String?,
+        val title: String,
+        val artist: String,
+        val artworkUrl: String
+    )
+
+    /** Downloads the first part of a song into the cache so it starts instantly when played. */
+    suspend fun preload(url: String, cacheKey: String)
     fun pause()
     fun resume()
     fun stop()

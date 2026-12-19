@@ -16,6 +16,7 @@ import com.watermelon.domain.autoplay.RecommendationWeights
 import com.watermelon.domain.autoplay.ScoredSong
 import com.watermelon.domain.autoplay.TransitionTracker
 import com.watermelon.domain.model.Song
+import com.watermelon.domain.repository.DailyMixRepository
 import com.watermelon.domain.repository.MusicCatalogRepository
 import com.watermelon.domain.repository.UrlExtractorRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,7 +35,8 @@ class AutoplayRepositoryImpl @Inject constructor(
     private val catalogRepository: MusicCatalogRepository,
     private val urlExtractor: UrlExtractorRepository,
     private val userActionDao: UserActionDao,
-    private val recommendationEngine: RecommendationEngine
+    private val recommendationEngine: RecommendationEngine,
+    private val dailyMixRepository: DailyMixRepository
 ) : AutoplayEngine, TransitionTracker, RecommendationScorer {
 
     companion object {
@@ -70,6 +72,9 @@ class AutoplayRepositoryImpl @Inject constructor(
         val recentHistory = playHistoryDao.getRecent().firstOrNull() ?: emptyList()
         val recentIds = recentHistory.map { it.songId }.toSet()
         val excludeSet = excludeIds + currentSong.id + recentIds
+
+        // Today's mix (built from yesterday's listening) goes first; the engine fills in after.
+        dailyMixRepository.pickNext(currentSong, excludeSet)?.let { return it }
 
         // Refill cache if running low
         if (recommendationCache.size < REFILL_THRESHOLD) {

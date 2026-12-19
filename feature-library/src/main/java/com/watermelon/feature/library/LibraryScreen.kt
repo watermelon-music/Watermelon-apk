@@ -1,5 +1,9 @@
 package com.watermelon.feature.library
 
+import com.watermelon.core.designsystem.component.PlaylistSourceBadge
+import com.watermelon.core.designsystem.component.pressable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
@@ -37,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import android.content.Intent
@@ -53,6 +59,7 @@ import com.watermelon.core.designsystem.layout.adaptiveHorizontalPadding
 import com.watermelon.core.designsystem.layout.adaptiveListMinSize
 import com.watermelon.core.designsystem.layout.adaptiveMaxContentWidth
 import com.watermelon.core.designsystem.theme.WatermelonSpacing
+import com.watermelon.domain.importer.PlaylistLinks
 import com.watermelon.domain.model.Playlist
 import com.watermelon.domain.model.Song
 import java.io.File
@@ -80,6 +87,45 @@ fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPaywall by rememberSaveable { mutableStateOf(false) }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var importText by rememberSaveable { mutableStateOf("") }
+    val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
+    val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
+    val createdCount by viewModel.createdCount.collectAsStateWithLifecycle()
+    var showNewSheet by rememberSaveable { mutableStateOf(false) }
+    var showBlendSheet by rememberSaveable { mutableStateOf(false) }
+    var blendText by rememberSaveable { mutableStateOf("") }
+    val isBlending by viewModel.isBlending.collectAsStateWithLifecycle()
+    val pendingBlend by viewModel.pendingBlend.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    // An opened Blend invite link (watermelon://blend/<id>) opens the Blend sheet, pre-filled.
+    LaunchedEffect(pendingBlend) {
+        pendingBlend?.let {
+            selectedTab = 0
+            blendText = it
+            showBlendSheet = true
+            viewModel.consumePendingBlend()
+        }
+    }
+
+    // A link shared into Watermelon from the YouTube/Spotify app opens the import dialog.
+    LaunchedEffect(pendingImport) {
+        pendingImport?.let {
+            selectedTab = 0
+            importText = it
+            showImportDialog = true
+            viewModel.consumePendingImport()
+        }
+    }
+
+    fun openImportDialog() {
+        // Pre-fill from the clipboard when the user just copied a playlist link.
+        val clip = clipboard.getText()?.text.orEmpty()
+        importText = PlaylistLinks.findSupportedLink(clip) ?: importText
+        showImportDialog = true
+    }
 
     LaunchedEffect(createMessage) {
         createMessage?.let {
@@ -114,17 +160,22 @@ fun LibraryScreen(
         },
         floatingActionButton = {
             if (selectedTab == 0) {
-                FloatingActionButton(
-                    onClick = {
-                        if (canCreate) onCreatePlaylist() else showPaywall = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary
+                Column(
+                    // Sit above the floating mini-player instead of under it.
+                    modifier = Modifier.padding(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Create Playlist",
-                        tint = MaterialTheme.colorScheme.onPrimary
-                    )
+                    FloatingActionButton(
+                        onClick = { showNewSheet = true },
+                        containerColor = MaterialTheme.colorScheme.primary
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "New playlist",
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
                 }
             }
         }
@@ -206,24 +257,79 @@ fun LibraryScreen(
         )
     }
 
+    if (showNewSheet) {
+        NewPlaylistSheet(
+            createdCount = createdCount,
+            onBlend = { showNewSheet = false; showBlendSheet = true },
+            onCreate = {
+                showNewSheet = false
+                if (canCreate) onCreatePlaylist() else showPaywall = true
+            },
+            onImport = { showNewSheet = false; openImportDialog() },
+            onDismiss = { showNewSheet = false }
+        )
+    }
+
+    if (showImportDialog) {
+        ImportPlaylistSheet(
+            text = importText,
+            onTextChange = { importText = it },
+            isImporting = isImporting,
+            onImport = {
+                viewModel.importFromLink(importText, onFailed = { showImportDialog = false }) { playlist ->
+                    showImportDialog = false
+                    importText = ""
+                    onPlaylistClick(playlist)
+                }
+            },
+            onDismiss = { showImportDialog = false }
+        )
+    }
+
+    if (showBlendSheet) {
+        BlendSheet(
+            joinText = blendText,
+            onJoinTextChange = { blendText = it },
+            isBlending = isBlending,
+            onShareInvite = {
+                scope.launch {
+                    val link = viewModel.blendInviteLink() ?: return@launch
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Let's Blend our music on Watermelon 🍉 Open this to mix our playlists:\n$link")
+                    }
+                    context.startActivity(Intent.createChooser(send, "Invite to Blend"))
+                }
+            },
+            onJoin = {
+                viewModel.joinBlend(blendText, onFailed = { showBlendSheet = false }) { playlist ->
+                    showBlendSheet = false
+                    blendText = ""
+                    onPlaylistClick(playlist)
+                }
+            },
+            onDismiss = { showBlendSheet = false }
+        )
+    }
+
     if (showPaywall) {
         AlertDialog(
             onDismissRequest = { showPaywall = false },
-            title = { Text("Playlist Limit Reached") },
+            title = { Text("Playlist limit reached") },
             text = {
-                Text("Free users can create up to 2 playlists. Upgrade to Premium to create up to 5 playlists.")
+                Text("You can create up to ${com.watermelon.domain.model.PlaylistSource.CREATED_LIMIT} playlists (Blends count too). Imports from Spotify, YouTube and YouTube Music are unlimited. Delete one to make room.")
             },
             confirmButton = {
+                TextButton(onClick = { showPaywall = false }) {
+                    Text("OK")
+                }
+            },
+            dismissButton = {
                 TextButton(onClick = {
                     showPaywall = false
                     onNavigateToPremium()
                 }) {
-                    Text("Go Premium")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPaywall = false }) {
-                    Text("Maybe Later")
+                    Text("About Premium")
                 }
             }
         )
@@ -454,7 +560,7 @@ private fun PlaylistList(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Create a playlist to get started",
+                    text = "Create, import or Blend a playlist with the + button",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
@@ -471,6 +577,7 @@ private fun PlaylistList(
         }
     } else {
         LazyVerticalGrid(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
             columns = GridCells.Adaptive(minSize = adaptiveListMinSize()),
             modifier = modifier.padding(horizontal = adaptiveHorizontalPadding(), vertical = WatermelonSpacing.md),
             verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
@@ -479,23 +586,20 @@ private fun PlaylistList(
             gridItemsIndexed(playlists) { index, playlist ->
                 var menuExpanded by remember { mutableStateOf(false) }
 
-                // Alternating watermelon gradient backgrounds
-                // Even index: dark (black + red), Odd index: light (white + red)
-                val isDark = index % 2 == 0
-                val cardGradient = if (isDark) {
-                    Brush.horizontalGradient(listOf(Color(0xFF1A0000), Color(0xFF3D0000), Color(0xFF8B0000)))
-                } else {
-                    Brush.horizontalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFFE4E4), Color(0xFFFFCCCC)))
-                }
-                val onCardColor = if (isDark) Color.White else Color(0xFF1A0000)
-                val subtitleColor = if (isDark) Color.White.copy(alpha = 0.65f) else Color(0xFF8B0000).copy(alpha = 0.75f)
+                // One consistent dark card with a soft red edge (the old alternating
+                // white/pink cards clashed with the dark theme).
+                val cardGradient = Brush.horizontalGradient(
+                    listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surfaceVariant, WatermelonRed.copy(alpha = 0.22f))
+                )
+                val onCardColor = MaterialTheme.colorScheme.onSurface
+                val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
 
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onPlaylistClick(playlist) },
+                        .pressable(onClickLabel = "Open ${playlist.name}") { onPlaylistClick(playlist) },
                     shape = RoundedCornerShape(16.dp),
-                    elevation = CardDefaults.cardElevation(3.dp)
+                    elevation = CardDefaults.cardElevation(0.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -506,10 +610,16 @@ private fun PlaylistList(
                             modifier = Modifier.padding(WatermelonSpacing.md),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PlaylistCoverGrid(
-                                songs = playlist.songs,
-                                modifier = Modifier.size(64.dp)
-                            )
+                            Box {
+                                PlaylistCoverGrid(
+                                    songs = playlist.songs,
+                                    modifier = Modifier.size(64.dp)
+                                )
+                                PlaylistSourceBadge(
+                                    source = playlist.source,
+                                    modifier = Modifier.align(Alignment.BottomEnd).offset(x = 5.dp, y = 5.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(WatermelonSpacing.md))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -521,19 +631,16 @@ private fun PlaylistList(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (!playlist.description.isNullOrBlank()) {
-                                    Text(
-                                        text = playlist.description ?: "",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = subtitleColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                val origin = when (playlist.source) {
+                                    com.watermelon.domain.model.PlaylistSource.CREATED -> null
+                                    com.watermelon.domain.model.PlaylistSource.BLEND -> "Blend"
+                                    else -> playlist.source.label
                                 }
                                 Text(
-                                    text = "${playlist.songs.size} songs",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = subtitleColor
+                                    text = listOfNotNull(origin, "${playlist.songs.size} songs").joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = subtitleColor,
+                                    maxLines = 1
                                 )
                             }
                             Box {
@@ -658,6 +765,7 @@ private fun SongList(
         }
     } else {
         LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
             modifier = modifier.padding(horizontal = adaptiveHorizontalPadding()),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -726,6 +834,7 @@ private fun FeedContent(
         }
     } else {
         LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
             modifier = modifier.padding(horizontal = adaptiveHorizontalPadding()),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -775,6 +884,7 @@ private fun DownloadsPlaceholder(
         }
     } else {
         LazyVerticalGrid(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
             columns = GridCells.Adaptive(minSize = adaptiveListMinSize()),
             modifier = Modifier
                 .fillMaxSize()

@@ -2,40 +2,57 @@
 
 package com.watermelon.app.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,1037 +60,424 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
 import com.watermelon.core.designsystem.animation.ShimmerCard
+import com.watermelon.core.designsystem.component.WatermelonEmptyState
+import com.watermelon.core.designsystem.component.WatermelonSectionHeader
+import com.watermelon.core.designsystem.component.pressable
+import com.watermelon.core.designsystem.layout.LocalMiniPlayerInset
 import com.watermelon.core.designsystem.theme.WatermelonRed
 import com.watermelon.core.designsystem.theme.WatermelonSpacing
 import com.watermelon.domain.model.RadioCountry
-import com.watermelon.domain.model.RadioLanguage
 import com.watermelon.domain.model.RadioStation
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RadioScreen(
     onPlayStation: (RadioStation) -> Unit,
     viewModel: RadioViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val play: (RadioStation) -> Unit = { station ->
+        viewModel.recordRecentlyPlayed(station)
+        onPlayStation(station)
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.Radio,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = WatermelonRed
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Radio")
+                        Icon(Icons.Filled.Radio, contentDescription = null, tint = WatermelonRed)
+                        Spacer(Modifier.width(WatermelonSpacing.sm))
+                        Text("Radio", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
-        }
+        },
+        containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
-        RadioScreenContent(
-            uiState = uiState,
-            padding = padding,
-            onPlayStation = { station ->
-                viewModel.recordRecentlyPlayed(station)
-                onPlayStation(station)
-            },
-            onToggleFavorite = viewModel::toggleFavorite,
-            isFavorite = viewModel::isFavorite,
-            onSelectTab = viewModel::selectTab,
-            onSelectCountry = viewModel::selectCountry,
-            onClearCountry = viewModel::clearCountry,
-            onSelectLanguage = viewModel::selectLanguage,
-            onClearLanguage = viewModel::clearLanguage,
-            onSearchQueryChange = viewModel::onSearchQueryChange,
-            onErrorDismiss = viewModel::clearError
-        )
-    }
-}
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            RadioSearchField(query = state.searchQuery, onQueryChange = viewModel::onSearchQueryChange)
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun RadioScreenContent(
-    uiState: RadioUiState,
-    padding: PaddingValues,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    isFavorite: (RadioStation) -> Boolean,
-    onSelectTab: (RadioTab) -> Unit,
-    onSelectCountry: (RadioCountry) -> Unit,
-    onClearCountry: () -> Unit,
-    onSelectLanguage: (String) -> Unit,
-    onClearLanguage: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onErrorDismiss: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(padding)
-    ) {
-        TabRow(
-            selectedTabIndex = uiState.selectedTab.ordinal,
-            containerColor = MaterialTheme.colorScheme.background,
-            contentColor = WatermelonRed
-        ) {
-            val tabIcons = mapOf(
-                RadioTab.BROWSE to Icons.Default.Explore,
-                RadioTab.LANGUAGES to Icons.Default.Language,
-                RadioTab.SEARCH to Icons.Default.Search,
-                RadioTab.FAVORITES to Icons.Default.Favorite,
-                RadioTab.RECENT to Icons.Default.History
-            )
-            RadioTab.entries.forEach { tab ->
-                Tab(
-                    selected = uiState.selectedTab == tab,
-                    onClick = { onSelectTab(tab) },
-                    icon = {
-                        Icon(
-                            imageVector = tabIcons[tab] ?: Icons.Default.Explore,
-                            contentDescription = tab.label,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                )
-            }
-        }
-
-        Box(modifier = Modifier.fillMaxSize()) {
-            when (uiState.selectedTab) {
-                RadioTab.BROWSE -> BrowseTab(
-                    uiState = uiState,
-                    onCountryClick = onSelectCountry,
-                    onBack = onClearCountry,
-                    onPlayStation = onPlayStation,
-                    onToggleFavorite = onToggleFavorite,
-                    isFavorite = isFavorite
-                )
-                RadioTab.LANGUAGES -> LanguagesTab(
-                    uiState = uiState,
-                    onLanguageClick = onSelectLanguage,
-                    onBack = onClearLanguage,
-                    onPlayStation = onPlayStation,
-                    onToggleFavorite = onToggleFavorite,
-                    isFavorite = isFavorite
-                )
-                RadioTab.SEARCH -> SearchTab(
-                    uiState = uiState,
-                    onQueryChange = onSearchQueryChange,
-                    onPlayStation = onPlayStation,
-                    onToggleFavorite = onToggleFavorite,
-                    isFavorite = isFavorite
-                )
-                RadioTab.FAVORITES -> FavoritesTab(
-                    stations = uiState.favoriteStations,
-                    onPlayStation = onPlayStation,
-                    onToggleFavorite = onToggleFavorite
-                )
-                RadioTab.RECENT -> RecentTab(
-                    stations = uiState.recentStations,
-                    onPlayStation = onPlayStation,
-                    onToggleFavorite = onToggleFavorite,
-                    isFavorite = isFavorite
-                )
+            if (state.searchQuery.isNotBlank()) {
+                SearchResults(state, onPlay = play, onToggleFavorite = viewModel::toggleFavorite)
+                return@Column
             }
 
-            if (uiState.error != null) {
-                ErrorBanner(
-                    message = uiState.error!!,
-                    onDismiss = onErrorDismiss
-                )
+            SectionChips(selected = state.section, onSelect = viewModel::selectSection)
+
+            AnimatedContent(targetState = state.section, label = "radioSection") { section ->
+                when (section) {
+                    RadioSection.GLOBAL -> GlobalSection(state, viewModel, play)
+                    RadioSection.COUNTRIES -> CountriesSection(state, viewModel, play)
+                    RadioSection.FAVORITES -> SavedList(
+                        stations = state.favoriteStations,
+                        favoriteKeys = state.favoriteKeys,
+                        emptyIcon = Icons.Filled.FavoriteBorder,
+                        emptyTitle = "No favorite stations yet",
+                        emptyMessage = "Tap the heart on any station to keep it here. Favorites sync to your account.",
+                        onPlay = play,
+                        onToggleFavorite = viewModel::toggleFavorite
+                    )
+                    RadioSection.RECENT -> SavedList(
+                        stations = state.recentStations,
+                        favoriteKeys = state.favoriteKeys,
+                        emptyIcon = Icons.Filled.History,
+                        emptyTitle = "Nothing played yet",
+                        emptyMessage = "Stations you listen to will show up here.",
+                        onPlay = play,
+                        onToggleFavorite = viewModel::toggleFavorite
+                    )
+                }
             }
         }
     }
 }
 
-
-/* ---------- Browse Tab ---------- */
-
-@Composable
-private fun BrowseTab(
-    uiState: RadioUiState,
-    onCountryClick: (RadioCountry) -> Unit,
-    onBack: () -> Unit,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    isFavorite: (RadioStation) -> Boolean
-) {
-    if (uiState.selectedCountry != null) {
-        CountryDetailContent(
-            country = uiState.selectedCountry!!,
-            stations = uiState.countryStations,
-            isLoading = uiState.isLoading,
-            onBack = onBack,
-            onPlayStation = onPlayStation,
-            onToggleFavorite = onToggleFavorite,
-            isFavorite = isFavorite
-        )
-    } else {
-        CountryGridContent(
-            countries = uiState.countries,
-            isLoading = uiState.isLoading,
-            onCountryClick = onCountryClick
-        )
-    }
-}
+// ── Top: search + section chips ────────────────────────────────────────────
 
 @Composable
-private fun CountryGridContent(
-    countries: List<RadioCountry>,
-    isLoading: Boolean,
-    onCountryClick: (RadioCountry) -> Unit
-) {
-    if (isLoading) {
-        ShimmerGrid()
-    } else if (countries.isEmpty()) {
-        EmptyState("No countries found")
-    } else {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(WatermelonSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
-            horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
-        ) {
-            items(countries, key = { it.name }) { country ->
-                CountryCard(country = country, onClick = { onCountryClick(country) })
+private fun RadioSearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = { Text("Search stations, cities, genres") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear search") }
             }
-        }
-    }
-}
-
-@Composable
-private fun CountryCard(country: RadioCountry, onClick: () -> Unit) {
-    Card(
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(50),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = WatermelonRed,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            unfocusedBorderColor = Color.Transparent
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1.2f)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(24.dp),
-        elevation = CardDefaults.cardElevation(6.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF2C2C2C),
-                            Color(0xFF111111)
-                        )
-                    )
-                )
-                .padding(14.dp)
-        ) {
-            // Red accent top bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.35f)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(WatermelonRed)
-                    .align(Alignment.TopStart)
-            )
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "🌍",
-                    fontSize = 28.sp,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
-                Text(
-                    text = country.name,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    ),
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    color = WatermelonRed.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = "${country.stationcount} stations",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = WatermelonRed,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CountryDetailContent(
-    country: RadioCountry,
-    stations: List<RadioStation>,
-    isLoading: Boolean,
-    onBack: () -> Unit,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    isFavorite: (RadioStation) -> Boolean
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Text(
-                text = country.name,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        }
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (isLoading) {
-                ShimmerList()
-            } else if (stations.isEmpty()) {
-                EmptyState("No stations found for this country")
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(WatermelonSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(stations, key = { it.stationuuid ?: it.url ?: it.hashCode() }) { station ->
-                        StationGridCard(
-                            station = station,
-                            onPlay = { onPlayStation(station) },
-                            onToggleFavorite = { onToggleFavorite(station) },
-                            isFavorite = isFavorite(station)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ---------- Languages Tab ---------- */
-
-@Composable
-private fun LanguagesTab(
-    uiState: RadioUiState,
-    onLanguageClick: (String) -> Unit,
-    onBack: () -> Unit,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    isFavorite: (RadioStation) -> Boolean
-) {
-    if (uiState.selectedLanguage != null) {
-        LanguageDetailContent(
-            language = uiState.selectedLanguage!!,
-            stations = uiState.languageStations,
-            isLoading = uiState.isLoading,
-            onBack = onBack,
-            onPlayStation = onPlayStation,
-            onToggleFavorite = onToggleFavorite,
-            isFavorite = isFavorite
-        )
-    } else {
-        LanguageGridContent(
-            languages = uiState.languages,
-            isLoading = uiState.isLoading,
-            onLanguageClick = onLanguageClick
-        )
-    }
-}
-
-@Composable
-private fun LanguageGridContent(
-    languages: List<RadioLanguage>,
-    isLoading: Boolean,
-    onLanguageClick: (String) -> Unit
-) {
-    if (isLoading) {
-        ShimmerGrid()
-    } else if (languages.isEmpty()) {
-        EmptyState("No languages found")
-    } else {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(WatermelonSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
-            horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
-        ) {
-            items(languages, key = { it.name }) { language ->
-                LanguageCard(language = language, onClick = { onLanguageClick(language.name) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun LanguageCard(language: RadioLanguage, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1.2f)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(24.dp),
-        elevation = CardDefaults.cardElevation(6.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF2C2C2C),
-                            Color(0xFF111111)
-                        )
-                    )
-                )
-                .padding(14.dp)
-        ) {
-            // Red accent top bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.35f)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(WatermelonRed)
-                    .align(Alignment.TopStart)
-            )
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "🎧",
-                    fontSize = 28.sp,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
-                Text(
-                    text = language.name.replaceFirstChar { it.uppercase() },
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    ),
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    color = WatermelonRed.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = "${language.stationcount} stations",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = WatermelonRed,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LanguageDetailContent(
-    language: String,
-    stations: List<RadioStation>,
-    isLoading: Boolean,
-    onBack: () -> Unit,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    isFavorite: (RadioStation) -> Boolean
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Text(
-                text = language.replaceFirstChar { it.uppercase() },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        }
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (isLoading) {
-                ShimmerList()
-            } else if (stations.isEmpty()) {
-                EmptyState("No stations found for this language")
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(WatermelonSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(stations, key = { it.stationuuid ?: it.url ?: it.hashCode() }) { station ->
-                        StationGridCard(
-                            station = station,
-                            onPlay = { onPlayStation(station) },
-                            onToggleFavorite = { onToggleFavorite(station) },
-                            isFavorite = isFavorite(station)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ---------- Search Tab ---------- */
-
-@Composable
-private fun SearchTab(
-    uiState: RadioUiState,
-    onQueryChange: (String) -> Unit,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    isFavorite: (RadioStation) -> Boolean
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(WatermelonSpacing.md)
-    ) {
-        OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Search stations by name...") },
-            leadingIcon = {
-                Icon(Icons.Default.Search, contentDescription = null, tint = WatermelonRed)
-            },
-            shape = RoundedCornerShape(20.dp),
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = WatermelonRed,
-                focusedLeadingIconColor = WatermelonRed
-            )
-        )
-
-        Spacer(modifier = Modifier.height(WatermelonSpacing.md))
-
-        if (uiState.isSearching) {
-            ShimmerList()
-        } else if (uiState.searchQuery.isBlank()) {
-            EmptyState("Type to search radio stations")
-        } else if (uiState.searchResults.isEmpty()) {
-            EmptyState("No stations found")
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = WatermelonSpacing.md, bottom = WatermelonSpacing.md, start = WatermelonSpacing.md, end = WatermelonSpacing.md)
-            ) {
-                items(uiState.searchResults, key = { it.stationuuid ?: it.url ?: it.hashCode() }) { station ->
-                    StationGridCard(
-                        station = station,
-                        onPlay = { onPlayStation(station) },
-                        onToggleFavorite = { onToggleFavorite(station) },
-                        isFavorite = isFavorite(station)
-                    )
-                }
-            }
-        }
-    }
-}
-
-/* ---------- Favorites Tab ---------- */
-
-@Composable
-private fun FavoritesTab(
-    stations: List<RadioStation>,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit
-) {
-    if (stations.isEmpty()) {
-        EmptyState("No favorite stations yet")
-    } else {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(WatermelonSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(stations, key = { it.stationuuid ?: it.url ?: it.hashCode() }) { station ->
-                StationGridCard(
-                    station = station,
-                    onPlay = { onPlayStation(station) },
-                    onToggleFavorite = { onToggleFavorite(station) },
-                    isFavorite = true
-                )
-            }
-        }
-    }
-}
-
-/* ---------- Recent Tab ---------- */
-
-@Composable
-private fun RecentTab(
-    stations: List<RadioStation>,
-    onPlayStation: (RadioStation) -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    isFavorite: (RadioStation) -> Boolean
-) {
-    if (stations.isEmpty()) {
-        EmptyState("No recently played stations")
-    } else {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(WatermelonSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(stations, key = { it.stationuuid ?: it.url ?: it.hashCode() }) { station ->
-                StationGridCard(
-                    station = station,
-                    onPlay = { onPlayStation(station) },
-                    onToggleFavorite = { onToggleFavorite(station) },
-                    isFavorite = isFavorite(station)
-                )
-            }
-        }
-    }
-}
-
-/* ---------- Shared Components ---------- */
-
-/**
- * Compact card for 2-column grid display.
- * Two cards sit side by side horizontally — like OneDrive file grid.
- */
-@Composable
-private fun StationGridCard(
-    station: RadioStation,
-    onPlay: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    isFavorite: Boolean
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(195.dp)
-            .clickable(onClick = onPlay),
-        shape = RoundedCornerShape(20.dp),
-        elevation = CardDefaults.cardElevation(4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(12.dp)
-                .fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                // Favicon
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.linearGradient(listOf(Color(0xFF1C1C1C), Color(0xFF2E2E2E)))
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val image = station.favicon
-                    if (!image.isNullOrBlank()) {
-                        SubcomposeAsyncImage(
-                            model = image,
-                            contentDescription = station.name,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
-                            contentScale = ContentScale.Crop,
-                            error = {
-                                Icon(Icons.Default.Radio, contentDescription = null, tint = WatermelonRed, modifier = Modifier.size(26.dp))
-                            }
-                        )
-                    } else {
-                        Icon(Icons.Default.Radio, contentDescription = null, tint = WatermelonRed, modifier = Modifier.size(26.dp))
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = station.name ?: "Unknown",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                val bitrate = station.bitrate?.takeIf { it > 0 }
-                if (bitrate != null) {
-                    Text(
-                        text = "${bitrate}kbps",
-                        style = MaterialTheme.typography.labelSmall.copy(color = WatermelonRed, fontWeight = FontWeight.Bold),
-                    )
-                } else {
-                    Text(
-                        text = "● LIVE",
-                        style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF22C55E), fontWeight = FontWeight.Bold),
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = null,
-                        tint = if (isFavorite) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                FilledIconButton(
-                    onClick = onPlay,
-                    modifier = Modifier.size(36.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = WatermelonRed, contentColor = Color.White),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Play", modifier = Modifier.size(20.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StationListItem(
-    station: RadioStation,
-    onPlay: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    isFavorite: Boolean
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onPlay),
-        shape = RoundedCornerShape(20.dp),
-        elevation = CardDefaults.cardElevation(4.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Favicon box with gradient bg
-            Box(
-                modifier = Modifier
-                    .size(60.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                Color(0xFF1C1C1C),
-                                Color(0xFF2E2E2E)
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                val image = station.favicon
-                if (!image.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
-                        model = image,
-                        contentDescription = station.name,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(16.dp)),
-                        contentScale = ContentScale.Crop,
-                        loading = {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = WatermelonRed,
-                                strokeWidth = 2.dp
-                            )
-                        },
-                        error = {
-                            Icon(
-                                Icons.Default.Radio,
-                                contentDescription = null,
-                                tint = WatermelonRed,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    )
-                } else {
-                    Icon(
-                        Icons.Default.Radio,
-                        contentDescription = null,
-                        tint = WatermelonRed,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            // Station info
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = station.name ?: "Unknown Station",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val country = station.country?.takeIf { it.isNotBlank() } ?: "Unknown"
-                    Text(
-                        text = country,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    // Bitrate badge
-                    val bitrate = station.bitrate?.takeIf { it > 0 }
-                    if (bitrate != null) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = WatermelonRed.copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = "${bitrate}kbps",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = WatermelonRed,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFF22C55E).copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = "● LIVE",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = Color(0xFF22C55E),
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Favorite button
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
-                    tint = if (isFavorite) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            // Play button
-            FilledIconButton(
-                onClick = onPlay,
-                modifier = Modifier.size(44.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = WatermelonRed,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Play",
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayIcon() {
-    Icon(
-        imageVector = Icons.Default.PlayArrow,
-        contentDescription = "Play",
-        tint = WatermelonRed,
-        modifier = Modifier.size(32.dp)
+            .padding(horizontal = WatermelonSpacing.md, vertical = WatermelonSpacing.sm)
     )
 }
 
 @Composable
-private fun EmptyState(text: String) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
+private fun SectionChips(selected: RadioSection, onSelect: (RadioSection) -> Unit) {
+    val icons = mapOf(
+        RadioSection.GLOBAL to Icons.Filled.Public,
+        RadioSection.COUNTRIES to Icons.Filled.Radio,
+        RadioSection.FAVORITES to Icons.Filled.Favorite,
+        RadioSection.RECENT to Icons.Filled.History
+    )
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = WatermelonSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm)
     ) {
+        items(RadioSection.entries) { section ->
+            FilterChip(
+                selected = section == selected,
+                onClick = { onSelect(section) },
+                label = { Text(section.label) },
+                leadingIcon = { Icon(icons.getValue(section), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = WatermelonRed,
+                    selectedLabelColor = Color.White,
+                    selectedLeadingIconColor = Color.White
+                )
+            )
+        }
+    }
+}
+
+// ── Global ─────────────────────────────────────────────────────────────────
+
+@Composable
+private fun GlobalSection(state: RadioUiState, viewModel: RadioViewModel, onPlay: (RadioStation) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(bottom = LocalMiniPlayerInset.current + WatermelonSpacing.lg)) {
+        item(key = "genres") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = WatermelonSpacing.md, vertical = WatermelonSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm)
+            ) {
+                items(radioGenres) { (tag, label) ->
+                    FilterChip(
+                        selected = state.selectedGenre == tag,
+                        onClick = { viewModel.selectGenre(tag) },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = WatermelonRed.copy(alpha = 0.2f),
+                            selectedLabelColor = WatermelonRed
+                        )
+                    )
+                }
+            }
+        }
+
+        if (state.error != null && state.trending.isEmpty()) {
+            item(key = "error") {
+                WatermelonEmptyState(
+                    icon = Icons.Filled.WifiOff,
+                    title = "Radio is offline",
+                    message = state.error,
+                    actionLabel = "Try again",
+                    onAction = viewModel::loadGlobal
+                )
+            }
+            return@LazyColumn
+        }
+
+        val genreLabel = radioGenres.firstOrNull { it.first == state.selectedGenre }?.second
+        if (genreLabel != null) {
+            item(key = "genre_header") { WatermelonSectionHeader(title = "$genreLabel stations") }
+            stationRows(state.genreStations, state.isGenreLoading, state.favoriteKeys, onPlay, viewModel::toggleFavorite, keyPrefix = "genre")
+            return@LazyColumn
+        }
+
+        item(key = "trending_header") { WatermelonSectionHeader(title = "Trending now", subtitle = "What people are tuning into") }
+        item(key = "trending") {
+            if (state.isLoading) {
+                LazyRow(contentPadding = PaddingValues(horizontal = WatermelonSpacing.md), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(4) { ShimmerCard(modifier = Modifier.size(140.dp, 180.dp)) }
+                }
+            } else {
+                LazyRow(contentPadding = PaddingValues(horizontal = WatermelonSpacing.md), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(state.trending, key = { it.key }) { station -> StationTile(station, onClick = { onPlay(station) }) }
+                }
+            }
+        }
+        item(key = "top_header") { WatermelonSectionHeader(title = "Top voted worldwide") }
+        stationRows(state.topVoted, state.isLoading, state.favoriteKeys, onPlay, viewModel::toggleFavorite, keyPrefix = "top")
+    }
+}
+
+// ── Countries ──────────────────────────────────────────────────────────────
+
+@Composable
+private fun CountriesSection(state: RadioUiState, viewModel: RadioViewModel, onPlay: (RadioStation) -> Unit) {
+    val country = state.selectedCountry
+    if (country != null) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = WatermelonSpacing.md, top = WatermelonSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { viewModel.selectCountry(null) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "All countries")
+                }
+                Text("${country.flag}  ${country.name}", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
+            }
+            LazyColumn(contentPadding = PaddingValues(bottom = LocalMiniPlayerInset.current + WatermelonSpacing.lg)) {
+                stationRows(state.countryStations, state.isCountryLoading, state.favoriteKeys, onPlay, viewModel::toggleFavorite, keyPrefix = "country")
+            }
+        }
+        return
+    }
+
+    LazyColumn(contentPadding = PaddingValues(bottom = LocalMiniPlayerInset.current + WatermelonSpacing.lg)) {
+        state.homeCountry?.let { home ->
+            item(key = "home_header") { WatermelonSectionHeader(title = "Your country") }
+            item(key = "home") { CountryRow(home, highlighted = true, onClick = { viewModel.selectCountry(home) }) }
+        }
+        item(key = "all_header") { WatermelonSectionHeader(title = "All countries", subtitle = "${state.countries.size} countries") }
+        if (state.countries.isEmpty()) {
+            items(6, key = { "c_shimmer_$it" }) {
+                ShimmerCard(modifier = Modifier.fillMaxWidth().padding(horizontal = WatermelonSpacing.md, vertical = 4.dp), height = 56.dp)
+            }
+        }
+        items(state.countries, key = { "c_${it.name}" }) { c ->
+            CountryRow(c, highlighted = false, onClick = { viewModel.selectCountry(c) })
+        }
+    }
+}
+
+@Composable
+private fun CountryRow(country: RadioCountry, highlighted: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = WatermelonSpacing.md, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (highlighted) WatermelonRed.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface)
+            .pressable(onClickLabel = "Open ${country.name}", onClick = onClick)
+            .padding(horizontal = WatermelonSpacing.md, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(country.flag, fontSize = 26.sp)
+        Spacer(Modifier.width(WatermelonSpacing.md))
         Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            country.name,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text("${country.stationcount} stations", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// ── Search, favorites, recent ──────────────────────────────────────────────
+
+@Composable
+private fun SearchResults(state: RadioUiState, onPlay: (RadioStation) -> Unit, onToggleFavorite: (RadioStation) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(bottom = LocalMiniPlayerInset.current + WatermelonSpacing.lg)) {
+        if (!state.isSearching && state.searchResults.isEmpty()) {
+            item {
+                WatermelonEmptyState(
+                    icon = Icons.Filled.SearchOff,
+                    title = "No stations found",
+                    message = "Try a station name, a city, or a genre like \"lofi\"."
+                )
+            }
+        } else {
+            stationRows(state.searchResults, state.isSearching, state.favoriteKeys, onPlay, onToggleFavorite, keyPrefix = "search")
+        }
+    }
+}
+
+@Composable
+private fun SavedList(
+    stations: List<RadioStation>,
+    favoriteKeys: Set<String>,
+    emptyIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    emptyTitle: String,
+    emptyMessage: String,
+    onPlay: (RadioStation) -> Unit,
+    onToggleFavorite: (RadioStation) -> Unit
+) {
+    if (stations.isEmpty()) {
+        WatermelonEmptyState(icon = emptyIcon, title = emptyTitle, message = emptyMessage)
+        return
+    }
+    LazyColumn(contentPadding = PaddingValues(top = WatermelonSpacing.sm, bottom = LocalMiniPlayerInset.current + WatermelonSpacing.lg)) {
+        stationRows(stations, false, favoriteKeys, onPlay, onToggleFavorite, keyPrefix = "saved")
+    }
+}
+
+// ── Station UI ─────────────────────────────────────────────────────────────
+
+private fun LazyListScope.stationRows(
+    stations: List<RadioStation>,
+    loading: Boolean,
+    favoriteKeys: Set<String>,
+    onPlay: (RadioStation) -> Unit,
+    onToggleFavorite: (RadioStation) -> Unit,
+    keyPrefix: String
+) {
+    if (loading && stations.isEmpty()) {
+        items(6, key = { "${keyPrefix}_shimmer_$it" }) {
+            ShimmerCard(modifier = Modifier.fillMaxWidth().padding(horizontal = WatermelonSpacing.md, vertical = 4.dp), height = 64.dp)
+        }
+        return
+    }
+    items(stations, key = { "${keyPrefix}_${it.key}" }, contentType = { "station" }) { station ->
+        StationRow(
+            station = station,
+            isFavorite = station.key in favoriteKeys,
+            onPlay = { onPlay(station) },
+            onToggleFavorite = { onToggleFavorite(station) }
         )
     }
 }
 
 @Composable
-private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
-    Snackbar(
-        modifier = Modifier.padding(16.dp),
-        action = {
-            TextButton(onClick = onDismiss) { Text("Dismiss") }
-        }
-    ) {
-        Text(message)
-    }
-}
-
-@Composable
-private fun ShimmerGrid() {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 140.dp),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(WatermelonSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
-        horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
-    ) {
-        items(8) {
-            ShimmerCard(modifier = Modifier.aspectRatio(1.2f))
-        }
-    }
-}
-
-@Composable
-private fun ShimmerList() {
-    Column(
+private fun StationRow(station: RadioStation, isFavorite: Boolean, onPlay: () -> Unit, onToggleFavorite: () -> Unit) {
+    Row(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(WatermelonSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
+            .fillMaxWidth()
+            .pressable(onClickLabel = "Play ${station.name}", onClick = onPlay)
+            .padding(horizontal = WatermelonSpacing.md, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        repeat(6) {
-            ShimmerCard(height = 80.dp)
+        StationLogo(station, size = 52)
+        Spacer(Modifier.width(WatermelonSpacing.md))
+        Column(Modifier.weight(1f)) {
+            Text(
+                station.name.orEmpty().trim(),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                station.subtitle(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-    }
-}
-
-@Composable
-fun RadioAdCard(adUnitId: String) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var nativeAdState by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.google.android.gms.ads.nativead.NativeAd?>(null) }
-    var adFailed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-
-    androidx.compose.runtime.LaunchedEffect(adUnitId) {
-        if (adFailed) return@LaunchedEffect
-        val adOptions = com.google.android.gms.ads.nativead.NativeAdOptions.Builder().build()
-        val adLoader = com.google.android.gms.ads.AdLoader.Builder(context, adUnitId)
-            .forNativeAd { nativeAd ->
-                nativeAdState = nativeAd
-            }
-            .withAdListener(object : com.google.android.gms.ads.AdListener() {
-                override fun onAdFailedToLoad(error: com.google.android.gms.ads.LoadAdError) {
-                    adFailed = true
-                }
-            })
-            .withNativeAdOptions(adOptions)
-            .build()
-        adLoader.loadAd(com.google.android.gms.ads.AdRequest.Builder().build())
-    }
-
-    androidx.compose.runtime.DisposableEffect(nativeAdState) {
-        onDispose {
-            nativeAdState?.destroy()
-        }
-    }
-
-    if (nativeAdState != null) {
-        androidx.compose.material3.Card(
-            modifier = Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1A1A1C)),
-            elevation = androidx.compose.material3.CardDefaults.cardElevation(3.dp)
-        ) {
-            androidx.compose.ui.viewinterop.AndroidView(
-                factory = { ctx ->
-                    val nativeAdView = android.view.LayoutInflater.from(ctx).inflate(
-                        ctx.resources.getIdentifier("native_ad_playlist_shape", "layout", ctx.packageName),
-                        null
-                    ) as com.google.android.gms.ads.nativead.NativeAdView
-                    
-                    nativeAdView.headlineView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_headline", "id", ctx.packageName))
-                    nativeAdView.advertiserView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_advertiser", "id", ctx.packageName))
-                    nativeAdView.iconView = nativeAdView.findViewById(ctx.resources.getIdentifier("ad_app_icon", "id", ctx.packageName))
-                    
-                    (nativeAdView.headlineView as android.widget.TextView).text = nativeAdState!!.headline
-                    if (nativeAdState!!.advertiser == null) {
-                        nativeAdView.advertiserView?.visibility = android.view.View.INVISIBLE
-                    } else {
-                        nativeAdView.advertiserView?.visibility = android.view.View.VISIBLE
-                        (nativeAdView.advertiserView as android.widget.TextView).text = nativeAdState!!.advertiser
-                    }
-                    
-                    if (nativeAdState!!.icon == null) {
-                        nativeAdView.iconView?.visibility = android.view.View.INVISIBLE
-                    } else {
-                        (nativeAdView.iconView as android.widget.ImageView).setImageDrawable(nativeAdState!!.icon?.drawable)
-                        nativeAdView.iconView?.visibility = android.view.View.VISIBLE
-                    }
-                    nativeAdView.setNativeAd(nativeAdState!!)
-                    nativeAdView
-                },
-                modifier = Modifier.fillMaxWidth().height(64.dp)
+        IconButton(onClick = onToggleFavorite) {
+            Icon(
+                if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
+                tint = if (isFavorite) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
+
+@Composable
+private fun StationTile(station: RadioStation, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier.width(140.dp).pressable(onClickLabel = "Play ${station.name}", onClick = onClick)
+    ) {
+        StationLogo(station, size = 140)
+        Spacer(Modifier.height(WatermelonSpacing.sm))
+        Text(
+            station.name.orEmpty().trim(),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            listOfNotNull(flagOf(station.countrycode), station.country).joinToString(" "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Station favicon, or a coloured tile with its initial when the station has no usable logo. */
+@Composable
+private fun StationLogo(station: RadioStation, size: Int) {
+    val shape = RoundedCornerShape(if (size > 80) 18.dp else 12.dp)
+    val fallback: @Composable () -> Unit = {
+        val name = station.name.orEmpty().trim()
+        val hue = (name.hashCode() and 0x7fffffff) % 360
+        Box(
+            Modifier.size(size.dp).clip(shape).background(Color.hsv(hue.toFloat(), 0.55f, 0.45f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "♪",
+                color = Color.White,
+                fontSize = (size / 2.6f).sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+    val favicon = station.favicon?.takeIf { it.startsWith("http") }
+    if (favicon == null) {
+        fallback()
+    } else {
+        SubcomposeAsyncImage(
+            model = favicon,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size.dp).clip(shape).background(Color.White),
+            loading = { fallback() },
+            error = { fallback() }
+        )
+    }
+}
+
+private fun RadioStation.subtitle(): String {
+    val genres = tags.orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }.take(2)
+        .joinToString(", ") { t -> t.replaceFirstChar { it.uppercase() } }
+    val quality = if (bitrate > 0) "${bitrate} kbps" else null
+    return listOfNotNull(flagOf(countrycode), genres.ifBlank { country }, quality).joinToString(" · ")
+}
+
+private fun flagOf(code: String?): String? =
+    code?.uppercase()?.takeIf { it.length == 2 }?.let { RadioCountry(name = "", stationcount = 0, code = it).flag }

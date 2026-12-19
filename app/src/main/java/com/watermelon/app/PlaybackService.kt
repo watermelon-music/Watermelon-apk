@@ -9,7 +9,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.TaskStackBuilder
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -55,13 +54,15 @@ class PlaybackService : MediaSessionService() {
 
         ensureNotificationChannel()
 
-        sessionActivityPendingIntent = runCatching {
-            TaskStackBuilder.create(this).run {
-                addNextIntent(Intent(this@PlaybackService, MainActivity::class.java))
-                getPendingIntent(0, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            }
-        }.getOrNull() ?: PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        // Bring the existing app screen back instead of rebuilding the task: TaskStackBuilder
+        // recreated MainActivity, whose fresh state had no current song, hiding the mini-player.
+        sessionActivityPendingIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java)
+                .setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         forwardingPlayer = QueueAwareForwardingPlayer(player, commandDispatcher)
@@ -186,7 +187,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun loadBitmapAsync(uri: android.net.Uri, onLoaded: (Bitmap) -> Unit) {
-        val imageLoader = ImageLoader.Builder(this).build()
+        // Reuse the app-wide loader (shared memory/disk cache) instead of building one per update.
+        val imageLoader = coil.Coil.imageLoader(this)
         val request = ImageRequest.Builder(this)
             .data(uri)
             .size(256, 256)

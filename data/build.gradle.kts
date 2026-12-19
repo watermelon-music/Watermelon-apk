@@ -93,6 +93,7 @@ dependencies {
 
     // YouTube
     implementation(libs.newpipe.extractor)
+    implementation(libs.work.runtime.ktx)
 
     // yt-dlp (URL extraction only — ffmpeg not needed)
     implementation(libs.youtubedl.android.library)

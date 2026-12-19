@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Star
@@ -107,6 +108,12 @@ fun SettingsScreen(
                 title = "Theme",
                 subtitle = currentThemeLabel(context),
                 onClick = { showThemeDialog = true }
+            )
+            SettingsItem(
+                icon = Icons.Default.WorkspacePremium,
+                title = "Premium",
+                subtitle = if (plan != com.watermelon.domain.model.SubscriptionPlan.FREE) "Active" else "Coming soon",
+                onClick = onNavigateToPremium
             )
             // Autoplay is now permanently enabled and hidden from settings
             SettingsItem(

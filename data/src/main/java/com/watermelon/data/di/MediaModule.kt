@@ -3,6 +3,9 @@ package com.watermelon.data.di
 import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -16,6 +19,14 @@ import dagger.hilt.components.SingletonComponent
 import okhttp3.OkHttpClient
 import javax.inject.Singleton
 
+/** The audio cache and a data source that reads/writes it; both null if the cache couldn't open. */
+@UnstableApi
+class AudioCacheHolder(
+    val cache: Cache?,
+    val cacheDataSourceFactory: CacheDataSource.Factory?
+)
+
+@UnstableApi
 @Module
 @InstallIn(SingletonComponent::class)
 object MediaModule {
@@ -25,25 +36,49 @@ object MediaModule {
 
     @Provides
     @Singleton
-    fun provideExoPlayer(
+    fun provideAudioCacheHolder(
         @ApplicationContext context: Context,
         okHttpClient: OkHttpClient
-    ): ExoPlayer {
-        // ExoPlayer needs 60s timeout for Render cold starts + yt-dlp extraction
-        val playClient = okHttpClient.newBuilder()
-            .connectTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-            .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+    ): AudioCacheHolder {
+        val cache = AudioCache.create(context)
+        val factory = cache?.let {
+            CacheDataSource.Factory()
+                .setCache(it)
+                .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(playClient(okHttpClient)).setUserAgent(USER_AGENT))
+                // If the cache misbehaves, read from the network instead of failing playback.
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }
+        return AudioCacheHolder(cache, factory)
+    }
+
+    private fun playClient(okHttpClient: OkHttpClient): OkHttpClient =
+        okHttpClient.newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor(YouTubeStreamHeadersInterceptor())
             .build()
 
-        val httpDataSourceFactory = OkHttpDataSource.Factory(playClient)
+    @Provides
+    @Singleton
+    fun provideExoPlayer(
+        @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient,
+        audioCache: AudioCacheHolder
+    ): ExoPlayer {
+        val httpDataSourceFactory = OkHttpDataSource.Factory(playClient(okHttpClient))
             .setUserAgent(USER_AGENT)
 
-        val dataSourceFactory: androidx.media3.datasource.DataSource.Factory =
+        val plainDataSourceFactory: androidx.media3.datasource.DataSource.Factory =
             androidx.media3.datasource.DefaultDataSource.Factory(
                 context,
                 httpDataSourceFactory
             )
+
+        val dataSourceFactory: androidx.media3.datasource.DataSource.Factory =
+            audioCache.cacheDataSourceFactory
+                ?.let { CacheRoutingDataSource.Factory(it, plainDataSourceFactory) }
+                ?: plainDataSourceFactory
 
         val loadErrorPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(3) {
             override fun getRetryDelayMsFor(
@@ -57,7 +92,7 @@ object MediaModule {
             .setBufferDurationsMs(
                 15_000,   // minBufferMs
                 50_000,   // maxBufferMs
-                1_000,    // bufferForPlaybackMs (start playing after 1s buffer)
+                500,      // bufferForPlaybackMs (start playing after 0.5s buffer)
                 2_000     // bufferForPlaybackAfterRebufferMs
             )
             .build()

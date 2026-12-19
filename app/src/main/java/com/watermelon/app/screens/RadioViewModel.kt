@@ -3,13 +3,14 @@ package com.watermelon.app.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.watermelon.data.remote.radio.RadioBrowserApi
+import com.watermelon.data.remote.radio.RadioStationDto
 import com.watermelon.data.remote.radio.toDomain
 import com.watermelon.domain.model.RadioCountry
-import com.watermelon.domain.model.RadioLanguage
 import com.watermelon.domain.model.RadioStation
 import com.watermelon.domain.repository.RadioStationRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,40 +18,63 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.util.Locale
 import javax.inject.Inject
 
-enum class RadioTab(val label: String) {
-    BROWSE("Browse"),
-    LANGUAGES("Languages"),
-    SEARCH("Search"),
+enum class RadioSection(val label: String) {
+    GLOBAL("Global"),
+    COUNTRIES("Countries"),
     FAVORITES("Favorites"),
     RECENT("Recent")
 }
 
+/** Quick genre filters on the Global section (radio-browser tags). */
+val radioGenres = listOf(
+    "bollywood" to "Bollywood",
+    "pop" to "Pop",
+    "lofi" to "Lo-fi",
+    "hits" to "Hits",
+    "rock" to "Rock",
+    "news" to "News",
+    "jazz" to "Jazz",
+    "classical" to "Classical",
+    "electronic" to "EDM",
+    "devotional" to "Devotional"
+)
+
 data class RadioUiState(
-    val selectedTab: RadioTab = RadioTab.BROWSE,
-    val isLoading: Boolean = false,
+    val section: RadioSection = RadioSection.GLOBAL,
+    val isLoading: Boolean = true,
     val error: String? = null,
 
-    // Browse
+    // Global
+    val trending: List<RadioStation> = emptyList(),
+    val topVoted: List<RadioStation> = emptyList(),
+    val selectedGenre: String? = null,
+    val genreStations: List<RadioStation> = emptyList(),
+    val isGenreLoading: Boolean = false,
+
+    // Countries
+    val homeCountry: RadioCountry? = null,
     val countries: List<RadioCountry> = emptyList(),
     val selectedCountry: RadioCountry? = null,
     val countryStations: List<RadioStation> = emptyList(),
+    val isCountryLoading: Boolean = false,
 
-    // Languages
-    val languages: List<RadioLanguage> = emptyList(),
-    val selectedLanguage: String? = null,
-    val languageStations: List<RadioStation> = emptyList(),
-
-    // Search
+    // Search (always available at the top)
     val searchQuery: String = "",
     val searchResults: List<RadioStation> = emptyList(),
     val isSearching: Boolean = false,
 
-    // Local
+    // Saved on the device and synced to the radio_favorites table
     val favoriteStations: List<RadioStation> = emptyList(),
     val recentStations: List<RadioStation> = emptyList()
-)
+) {
+    val favoriteKeys: Set<String> = favoriteStations.map { it.key }.toSet()
+}
+
+/** Stable identity for a station (some have no uuid). */
+val RadioStation.key: String get() = stationuuid ?: "${name}_${url}"
 
 @HiltViewModel
 class RadioViewModel @Inject constructor(
@@ -62,102 +86,89 @@ class RadioViewModel @Inject constructor(
     val uiState: StateFlow<RadioUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var genreJob: Job? = null
+    private var countryJob: Job? = null
 
     init {
+        loadGlobal()
         loadCountries()
-        loadLanguages()
         observeLocalStations()
     }
 
     private fun observeLocalStations() {
         viewModelScope.launch {
-            radioStationRepository.getFavoriteStations().collect { favorites ->
-                _uiState.update { it.copy(favoriteStations = favorites) }
-            }
+            radioStationRepository.getFavoriteStations().collect { favs -> _uiState.update { it.copy(favoriteStations = favs) } }
         }
         viewModelScope.launch {
-            radioStationRepository.getRecentStations().collect { recent ->
-                _uiState.update { it.copy(recentStations = recent) }
-            }
+            radioStationRepository.getRecentStations().collect { recent -> _uiState.update { it.copy(recentStations = recent) } }
         }
     }
 
-    fun selectTab(tab: RadioTab) {
-        _uiState.update { it.copy(selectedTab = tab) }
+    fun loadGlobal() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            runCatching {
+                val trending = async { api.getTrending(limit = 20).playable() }
+                val top = async { api.getTopVoted(limit = 40).playable() }
+                trending.await() to top.await()
+            }.onSuccess { (trending, top) ->
+                _uiState.update { it.copy(trending = trending, topVoted = top, isLoading = false) }
+            }.onFailure { e ->
+                Timber.e(e, "Radio global load failed")
+                _uiState.update { it.copy(isLoading = false, error = "Couldn't reach the radio directory. Check your connection.") }
+            }
+        }
     }
 
     private fun loadCountries() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            try {
-                val countries = api.getCountries()
-                    .filter { it.name.isNotBlank() }
-                    .sortedByDescending { it.stationcount }
-                    .map { it.toDomain() }
-                val india = countries.find { it.name.equals("India", ignoreCase = true) }
-                _uiState.update { it.copy(countries = countries, isLoading = false) }
-                if (india != null) {
-                    selectCountry(india)
+            runCatching { api.getCountries() }
+                .onSuccess { dtos ->
+                    val countries = dtos.filter { it.name.isNotBlank() && it.stationcount > 0 }
+                        .map { it.toDomain() }
+                        .sortedByDescending { it.stationcount }
+                    val home = countries.firstOrNull { it.code == Locale.getDefault().country.uppercase() }
+                    _uiState.update { it.copy(countries = countries, homeCountry = home) }
                 }
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to load countries")
-                _uiState.update { it.copy(isLoading = false, error = "Failed to load countries") }
-            }
+                .onFailure { Timber.e(it, "Radio countries load failed") }
         }
     }
 
-    fun selectCountry(country: RadioCountry) {
-        _uiState.update { it.copy(selectedCountry = country, isLoading = true, countryStations = emptyList()) }
-        viewModelScope.launch {
-            try {
-                val stations = api.searchStations(country = country.name, limit = 100)
-                    .filter { !it.url.isNullOrBlank() }
-                    .sortedWith(compareByDescending<com.watermelon.data.remote.radio.RadioStationDto> { it.votes }.thenByDescending { it.bitrate })
-                    .map { it.toDomain() }
-                _uiState.update { it.copy(countryStations = stations, isLoading = false) }
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to load stations for ${country.name}")
-                _uiState.update { it.copy(isLoading = false, error = "Failed to load stations") }
-            }
+    fun selectSection(section: RadioSection) {
+        _uiState.update { it.copy(section = section) }
+    }
+
+    fun selectGenre(tag: String?) {
+        genreJob?.cancel()
+        if (tag == null || tag == _uiState.value.selectedGenre) {
+            _uiState.update { it.copy(selectedGenre = null, genreStations = emptyList(), isGenreLoading = false) }
+            return
+        }
+        _uiState.update { it.copy(selectedGenre = tag, genreStations = emptyList(), isGenreLoading = true) }
+        genreJob = viewModelScope.launch {
+            val stations = runCatching { api.searchStations(tag = tag, limit = 60).playable() }
+                .onFailure { Timber.e(it, "Radio genre $tag failed") }
+                .getOrDefault(emptyList())
+            _uiState.update { it.copy(genreStations = stations, isGenreLoading = false) }
         }
     }
 
-    fun clearCountry() {
-        _uiState.update { it.copy(selectedCountry = null, countryStations = emptyList()) }
-    }
-
-    private fun loadLanguages() {
-        viewModelScope.launch {
-            try {
-                val languages = api.getLanguages()
-                    .filter { it.name.isNotBlank() }
-                    .sortedByDescending { it.stationcount }
-                    .map { it.toDomain() }
-                _uiState.update { it.copy(languages = languages) }
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to load languages")
-            }
+    fun selectCountry(country: RadioCountry?) {
+        countryJob?.cancel()
+        if (country == null) {
+            _uiState.update { it.copy(selectedCountry = null, countryStations = emptyList()) }
+            return
         }
-    }
-
-    fun selectLanguage(language: String) {
-        _uiState.update { it.copy(selectedLanguage = language, isLoading = true, languageStations = emptyList()) }
-        viewModelScope.launch {
-            try {
-                val stations = api.searchStations(language = language, limit = 100)
-                    .filter { !it.url.isNullOrBlank() }
-                    .sortedWith(compareByDescending<com.watermelon.data.remote.radio.RadioStationDto> { it.votes }.thenByDescending { it.bitrate })
-                    .map { it.toDomain() }
-                _uiState.update { it.copy(languageStations = stations, isLoading = false) }
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to load stations for language $language")
-                _uiState.update { it.copy(isLoading = false, error = "Failed to load stations") }
-            }
+        _uiState.update { it.copy(selectedCountry = country, countryStations = emptyList(), isCountryLoading = true) }
+        countryJob = viewModelScope.launch {
+            val stations = runCatching {
+                if (country.code.isNotBlank()) api.searchStations(countryCode = country.code, limit = 100)
+                else api.searchStations(country = country.name, limit = 100)
+            }.map { it.playable() }
+                .onFailure { Timber.e(it, "Radio country ${country.name} failed") }
+                .getOrDefault(emptyList())
+            _uiState.update { it.copy(countryStations = stations, isCountryLoading = false) }
         }
-    }
-
-    fun clearLanguage() {
-        _uiState.update { it.copy(selectedLanguage = null, languageStations = emptyList()) }
     }
 
     fun onSearchQueryChange(query: String) {
@@ -168,49 +179,29 @@ class RadioViewModel @Inject constructor(
             return
         }
         searchJob = viewModelScope.launch {
-            delay(400)
+            delay(350) // debounce typing
             _uiState.update { it.copy(isSearching = true) }
-            try {
-                val results = api.searchStations(name = query, limit = 50)
-                    .filter { !it.url.isNullOrBlank() }
-                    .sortedWith(compareByDescending<com.watermelon.data.remote.radio.RadioStationDto> { it.votes }.thenByDescending { it.bitrate })
-                    .map { it.toDomain() }
-                _uiState.update { it.copy(searchResults = results, isSearching = false) }
-            } catch (e: Exception) {
-                Timber.e(e, "Search failed")
-                _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
-            }
+            val results = runCatching { api.searchStations(name = query.trim(), limit = 50).playable() }
+                .onFailure { Timber.e(it, "Radio search failed") }
+                .getOrDefault(emptyList())
+            _uiState.update { it.copy(searchResults = results, isSearching = false) }
         }
     }
 
     fun toggleFavorite(station: RadioStation) {
         viewModelScope.launch {
-            val uuid = station.stationuuid ?: "${station.name}_${station.url}"
-            val isFav = _uiState.value.favoriteStations.any {
-                (it.stationuuid ?: "${it.name}_${it.url}") == uuid
-            }
-            if (isFav) {
-                radioStationRepository.removeFavorite(uuid)
-            } else {
-                radioStationRepository.addFavorite(station)
-            }
-        }
-    }
-
-    fun isFavorite(station: RadioStation): Boolean {
-        val uuid = station.stationuuid ?: "${station.name}_${station.url}"
-        return _uiState.value.favoriteStations.any {
-            (it.stationuuid ?: "${it.name}_${it.url}") == uuid
+            if (station.key in _uiState.value.favoriteKeys) radioStationRepository.removeFavorite(station.key)
+            else radioStationRepository.addFavorite(station)
         }
     }
 
     fun recordRecentlyPlayed(station: RadioStation) {
-        viewModelScope.launch {
-            radioStationRepository.recordRecentlyPlayed(station)
-        }
+        viewModelScope.launch { radioStationRepository.recordRecentlyPlayed(station) }
     }
 
-    fun clearError() {
-        _uiState.update { it.copy(error = null) }
-    }
+    /** Drop stations without a stream and duplicates (the directory lists some twice). */
+    private fun List<RadioStationDto>.playable(): List<RadioStation> =
+        filter { !it.url.isNullOrBlank() && !it.name.isNullOrBlank() }
+            .distinctBy { it.stationuuid ?: it.url }
+            .map { it.toDomain() }
 }

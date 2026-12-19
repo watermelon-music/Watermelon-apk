@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome watermelon slice for the status bar (Android tints status icons white). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M2,8h20a10,10 0,0 1,-20 0zM5.2,10a6.8,6.8 0,0 0,13.6 0z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M8.6,12.2m-0.9,0a0.9,0.9 0,1 1,1.8 0a0.9,0.9 0,1 1,-1.8 0"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12,13.6m-0.9,0a0.9,0.9 0,1 1,1.8 0a0.9,0.9 0,1 1,-1.8 0"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M15.4,12.2m-0.9,0a0.9,0.9 0,1 1,1.8 0a0.9,0.9 0,1 1,-1.8 0"/>
+</vector>

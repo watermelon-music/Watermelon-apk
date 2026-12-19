@@ -53,6 +53,7 @@
                 <data android:scheme="watermelon" android:host="confirm" />
                 <data android:scheme="watermelon" android:host="reset-password" />
                 <data android:scheme="watermelon" android:host="playlist" android:pathPrefix="/" />
+                <data android:scheme="watermelon" android:host="blend" android:pathPrefix="/" />
                 <data android:scheme="watermelon" android:host="payment" />
                 <data android:scheme="watermelon" android:host="payment-success" />
             </intent-filter>
@@ -67,6 +68,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="watermelon-api-oxx2.onrender.com" android:pathPrefix="/playlist/" />
+                <data android:scheme="https" android:host="watermelon-api-oxx2.onrender.com" android:pathPrefix="/blend/" />
+            </intent-filter>
+            <!-- Share a YouTube / Spotify playlist link to Watermelon to import it -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

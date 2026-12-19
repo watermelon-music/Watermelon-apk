@@ -18,6 +18,7 @@ import com.watermelon.domain.repository.UrlExtractorRepository
 import com.watermelon.domain.repository.UserActionsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -113,6 +114,7 @@ class PlayerViewModel @Inject constructor(
     private var repeatMode = RepeatMode.NONE
     private var consecutiveErrors = 0
     private var currentExtractionJob: Job? = null
+    private var prefetchJob: Job? = null
     private val MAX_CONSECUTIVE_ERRORS = 3
     private var lastDatabaseUpdatePositionMs = 0L
 
@@ -172,7 +174,7 @@ class PlayerViewModel @Inject constructor(
             }
             viewModelScope.launch {
                 try {
-                    delay(3000)
+                    delay(1000)
                     _uiState.update { it.copy(errorMessage = null) }
                     if (consecutiveErrors <= 2) {
                         // Invalidate cached URL before retry — Google Video URLs expire quickly
@@ -231,6 +233,7 @@ class PlayerViewModel @Inject constructor(
 
     init {
         streamingRepository.addListener(listener)
+        restoreFromPlayer()
         commandDispatcher.onNext = { playNext() }
         commandDispatcher.onPrevious = { playPrevious() }
         loadPlaylists()
@@ -246,6 +249,50 @@ class PlayerViewModel @Inject constructor(
             }
             .catch { /* ignore */ }
             .launchIn(viewModelScope)
+    }
+
+    /**
+     * The player lives in PlaybackService and outlives this ViewModel. When the app is reopened
+     * (e.g. from the media notification) with a song already playing, show it again — otherwise
+     * the mini-player stays hidden because this fresh ViewModel has no current song.
+     */
+    private fun restoreFromPlayer() {
+        val now = runCatching { streamingRepository.nowPlaying() }.getOrNull() ?: return
+        if (now.title.isBlank() && now.songId == null) return
+        val isSong = now.songId != null
+        if (isSong) {
+            internalQueue.clear()
+            internalQueue.add(
+                Song(
+                    id = now.songId!!,
+                    title = now.title,
+                    artistId = "",
+                    artistName = now.artist,
+                    albumId = null,
+                    albumName = null,
+                    durationMs = streamingRepository.duration(),
+                    coverUrl = now.artworkUrl,
+                    audioUrl = now.sourceUrl,
+                    genre = null,
+                    releaseDate = null
+                )
+            )
+            originalQueue = internalQueue.toList()
+            currentIndex = 0
+            currentPlayStartMs = System.currentTimeMillis()
+        }
+        _uiState.update {
+            it.copy(
+                currentSongId = now.songId.orEmpty(),
+                isRadioStream = !isSong,
+                currentTitle = now.title,
+                currentArtist = now.artist,
+                artworkUrl = now.artworkUrl,
+                isPlaying = streamingRepository.isPlaying(),
+                positionMs = streamingRepository.currentPosition(),
+                durationMs = streamingRepository.duration()
+            )
+        }
     }
 
     private fun loadPlaylists() {
@@ -342,7 +389,11 @@ class PlayerViewModel @Inject constructor(
                     else -> sourceUrl
                 }
                 Timber.d("Local playback requested. playUrl: $playUrl")
-                streamingRepository.play(playUrl, title, artist, artwork)
+                streamingRepository.play(
+                    playUrl, title, artist, artwork,
+                    cacheKey = songId.takeIf { it.isNotBlank() },
+                    sourceUrl = sourceUrl
+                )
                 _uiState.update {
                     it.copy(
                         currentTitle = title,
@@ -363,7 +414,11 @@ class PlayerViewModel @Inject constructor(
                     .onSuccess { directUrl ->
                         val cleanUrl = directUrl.replace(Regex("[?&]range=[^&]*"), "")
                             .replace(Regex("[?&]$"), "")
-                        streamingRepository.play(cleanUrl, title, artist, artwork)
+                        streamingRepository.play(
+                            cleanUrl, title, artist, artwork,
+                            cacheKey = songId.takeIf { !isRadioStream && it.isNotBlank() },
+                            sourceUrl = sourceUrl
+                        )
                         _uiState.update {
                             it.copy(
                                 currentTitle = title,
@@ -454,16 +509,26 @@ class PlayerViewModel @Inject constructor(
     }
 
     /**
-     * Pre-extract the next song's audio URL in the background so that
-     * skipping via notification / UI is instant (cache hit).
+     * Pre-extract the next song's audio URL and download its first ~30s into the
+     * audio cache, so skipping via notification / UI starts instantly.
      */
     private fun prefetchNextSongUrl() {
         val nextSong = internalQueue.getOrNull(currentIndex + 1) ?: return
-        viewModelScope.launch {
-            runCatching {
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            try {
                 val sourceUrl = nextSong.audioUrl?.takeIf { it.isNotBlank() }
                     ?: "https://www.youtube.com/watch?v=${nextSong.id}"
-                urlExtractor.extractAudioUrl(sourceUrl)
+                // Downloaded songs play from disk already; nothing to preload.
+                if (runCatching { downloadRepository.getDownloadPath(nextSong.id) }.getOrNull() != null) return@launch
+                val directUrl = urlExtractor.extractAudioUrl(sourceUrl).getOrNull() ?: return@launch
+                // Give the current song a head start on bandwidth before preloading the next.
+                delay(3000)
+                streamingRepository.preload(directUrl, nextSong.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Prefetch failed")
             }
         }
     }

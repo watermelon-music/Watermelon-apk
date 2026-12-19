@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.Flow
 interface MusicCatalogRepository {
     fun getTrendingMusic(): Flow<List<Song>>
     fun search(query: String): Flow<List<Song>>
+    /** YouTube search run on the phone only — no Watermelon server fallback. Empty on failure. */
+    suspend fun searchOnDevice(query: String): List<Song>
     fun getSongsByGenre(genre: String): Flow<List<Song>>
     fun getTrendingByCountry(country: String): Flow<List<Song>>
     fun getActiveBroadcasts(): Flow<List<com.watermelon.domain.model.Broadcast>>

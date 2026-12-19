@@ -30,4 +30,5 @@ dependencies {
     api(platform(libs.compose.bom))
     api(libs.androidx.core.ktx)
     api(libs.bundles.compose)
+    implementation(project(":domain"))
 }

@@ -11,6 +11,12 @@ import com.watermelon.data.remote.supabase.model.PlaylistSongRow
 import com.watermelon.domain.model.CommunityPlaylist
 import com.watermelon.domain.model.Playlist
 import com.watermelon.domain.model.PlaylistSong
+import com.watermelon.domain.model.PlaylistSource
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import com.watermelon.domain.model.Song
 import com.watermelon.domain.repository.PlaylistRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -31,6 +37,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -41,8 +49,14 @@ class PlaylistRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val playlistCacheDao: PlaylistCacheDao,
     private val authRepository: com.watermelon.domain.repository.AuthRepository,
-    private val initializer: com.watermelon.data.remote.youtube.NewPipeInitializer
+    private val initializer: com.watermelon.data.remote.youtube.NewPipeInitializer,
+    private val linkImporter: com.watermelon.data.remote.importer.PlaylistLinkImporter,
+    private val httpClient: okhttp3.OkHttpClient
 ) : PlaylistRepository {
+
+    /** Set once a insert fails because the `source` column migration hasn't been run yet. */
+    @Volatile
+    private var sourceColumnMissing = false
 
     private val prefs = context.getSharedPreferences("watermelon_playlists", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
@@ -78,13 +92,14 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun createPlaylist(
         name: String,
         description: String?,
-        coverUrl: String?
+        coverUrl: String?,
+        source: PlaylistSource,
+        sourceUrl: String?
     ): Result<Playlist> = withContext(Dispatchers.IO) {
         runCatching {
             val userId = getUserId() ?: throw IllegalStateException("Not authenticated. Please sign in to create playlists.")
             val newId = java.util.UUID.randomUUID().toString()
             val newShareCode = generateShareCode()
-            // Only send columns that definitely exist in the playlists table
             val payload = mapOf(
                 "id" to newId,
                 "user_id" to userId,
@@ -93,7 +108,18 @@ class PlaylistRepositoryImpl @Inject constructor(
                 "cover_url" to coverUrl,
                 "share_code" to newShareCode
             )
-            client.postgrest.from("playlists").insert(payload)
+            val withSource = payload + mapOf("source" to source.key, "source_url" to sourceUrl)
+            if (sourceColumnMissing) {
+                client.postgrest.from("playlists").insert(payload)
+            } else {
+                runCatching { client.postgrest.from("playlists").insert(withSource) }.onFailure { e ->
+                    // Before supabase_playlist_source.sql is run the column doesn't exist;
+                    // save without it (the description still identifies imports/blends).
+                    if (e.message?.contains("source") != true) throw e
+                    sourceColumnMissing = true
+                    client.postgrest.from("playlists").insert(payload)
+                }
+            }
             refreshPlaylists()
             _playlists.value.firstOrNull { it.id == newId }
                 ?: Playlist(
@@ -106,9 +132,37 @@ class PlaylistRepositoryImpl @Inject constructor(
                     createdAt = System.currentTimeMillis(),
                     updatedAt = System.currentTimeMillis(),
                     shareCode = newShareCode,
-                    isPublic = false
+                    isPublic = false,
+                    source = source
                 )
         }.onFailure { Timber.e(it, "createPlaylist failed for user=${getUserId()}") }
+    }
+
+    override suspend fun createBlend(partnerId: String): Result<Playlist> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = client.auth.currentSessionOrNull()?.accessToken
+                ?: throw IllegalStateException("Sign in to create a Blend")
+            val body = json.encodeToString(mapOf("partnerId" to partnerId))
+                .toRequestBody("application/json".toMediaType())
+            val request = okhttp3.Request.Builder()
+                .url(BuildConfig.WATERMELON_API_URL.removeSuffix("/") + "/api/blend")
+                .header("Authorization", "Bearer $token")
+                .post(body)
+                .build()
+            val playlistId = httpClient.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                val parsed = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        parsed?.get("error")?.jsonPrimitive?.contentOrNull ?: "Couldn't create the Blend (HTTP ${response.code})"
+                    )
+                }
+                parsed?.get("playlistId")?.jsonPrimitive?.contentOrNull
+                    ?: throw IllegalStateException("Blend response was empty")
+            }
+            refreshPlaylists()
+            getPlaylistById(playlistId).getOrThrow()
+        }.onFailure { Timber.e(it, "createBlend failed") }
     }
 
     override suspend fun addSongToPlaylist(playlistId: String, song: Song): Result<Unit> =
@@ -161,6 +215,40 @@ class PlaylistRepositoryImpl @Inject constructor(
                 }
                 refreshPlaylists()
             }
+        }
+
+    override suspend fun addSongsToPlaylist(playlistId: String, songs: List<Song>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                // One read + one insert per 200 songs, instead of 3 requests and a full refresh per song.
+                val existing = runCatching {
+                    client.postgrest.from("playlist_songs")
+                        .select { filter { eq("playlist_id", playlistId) } }
+                        .decodeList<PlaylistSongRow>()
+                }.getOrDefault(emptyList())
+                val existingIds = existing.map { it.song_id }.toSet()
+                // Every row must carry the same keys for a bulk insert, so build them explicitly:
+                // the default Json config drops nulls and defaults (e.g. position = 0).
+                val rows = songs.distinctBy { it.id }
+                    .filter { it.id !in existingIds }
+                    .mapIndexed { i, song ->
+                        buildJsonObject {
+                            put("id", java.util.UUID.randomUUID().toString())
+                            put("playlist_id", playlistId)
+                            put("song_id", song.id)
+                            put("title", song.title)
+                            put("artist", song.artistName)
+                            put("cover_url", song.coverUrl)
+                            put("audio_url", song.audioUrl)
+                            put("position", existing.size + i)
+                        }
+                    }
+                rows.chunked(200).forEach { chunk ->
+                    client.postgrest.from("playlist_songs").insert(chunk)
+                }
+                if (rows.isNotEmpty()) refreshPlaylists()
+                rows.size
+            }.onFailure { Timber.e(it, "addSongsToPlaylist failed") }
         }
 
     override suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit> =
@@ -331,7 +419,8 @@ class PlaylistRepositoryImpl @Inject constructor(
             isPublic = is_public,
             shareCount = share_count,
             saveCount = save_count,
-            copyCount = copy_count
+            copyCount = copy_count,
+            source = PlaylistSource.resolve(source, description)
         )
     }
 
@@ -373,7 +462,8 @@ class PlaylistRepositoryImpl @Inject constructor(
         isPublic = isPublic,
         shareCount = shareCount,
         saveCount = saveCount,
-        copyCount = copyCount
+        copyCount = copyCount,
+        source = PlaylistSource.resolve(null, description)
     )
 
     override suspend fun getCommunityPlaylists(): Result<List<CommunityPlaylist>> = withContext(Dispatchers.IO) {
@@ -439,10 +529,7 @@ class PlaylistRepositoryImpl @Inject constructor(
                 }.onFailure { e ->
                     Timber.e(e, "fetchPlaylistSongs failed for $url")
                 }
-                val songList = songs.getOrNull() ?: emptyList()
-                for (song in songList) {
-                    addSongToPlaylist(newPlaylist.id, song)
-                }
+                addSongsToPlaylist(newPlaylist.id, songs.getOrNull().orEmpty())
             } else if (!playlist.id.startsWith("demo_")) {
                 val songs = runCatching {
                     client.postgrest.from("playlist_songs")
@@ -452,8 +539,8 @@ class PlaylistRepositoryImpl @Inject constructor(
                         }
                         .decodeList<PlaylistSongRow>()
                 }.getOrNull() ?: emptyList()
-                songs.forEach { songRow ->
-                    val song = Song(
+                val copied = songs.map { songRow ->
+                    Song(
                         id = songRow.song_id,
                         title = songRow.title,
                         artistId = songRow.artist ?: "",
@@ -466,8 +553,8 @@ class PlaylistRepositoryImpl @Inject constructor(
                         genre = "",
                         releaseDate = ""
                     )
-                    addSongToPlaylist(newPlaylist.id, song)
                 }
+                addSongsToPlaylist(newPlaylist.id, copied)
             }
             refreshPlaylists()
             getPlaylistById(newPlaylist.id).getOrThrow()
@@ -476,38 +563,27 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun fetchPlaylistSongs(playlistUrl: String): Result<List<Song>> = withContext(Dispatchers.IO) {
         runCatching {
-            initializer.ensureInitialized()
-            val youtube = org.schabi.newpipe.extractor.ServiceList.YouTube
             val fullUrl = when {
-                    playlistUrl.startsWith("http") -> playlistUrl
-                    playlistUrl.startsWith("/") -> "https://www.youtube.com$playlistUrl"
-                    else -> "https://www.youtube.com/$playlistUrl"
-                }
-            val info = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(youtube, fullUrl)
-            info.relatedItems
-                .filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
-                .map { item ->
-                    val fullUrl = if (item.url.startsWith("http")) item.url else "https://www.youtube.com${item.url}"
-                    val videoId = when {
-                        fullUrl.contains("v=") -> fullUrl.substringAfter("v=").substringBefore("&")
-                        fullUrl.contains("youtu.be/") -> fullUrl.substringAfter("youtu.be/")
-                        else -> item.url.hashCode().toString()
-                    }
-                    Song(
-                        id = videoId,
-                        title = item.name,
-                        artistId = item.uploaderName?.hashCode()?.toString() ?: videoId,
-                        artistName = item.uploaderName ?: "Unknown Artist",
-                        albumId = null,
-                        albumName = null,
-                        durationMs = if (item.duration > 0) item.duration * 1000L else 0L,
-                        coverUrl = "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
-                        audioUrl = fullUrl,
-                        genre = "",
-                        releaseDate = ""
-                    )
-                }
+                playlistUrl.startsWith("http") -> playlistUrl
+                playlistUrl.startsWith("/") -> "https://www.youtube.com$playlistUrl"
+                else -> "https://www.youtube.com/$playlistUrl"
+            }
+            linkImporter.fetchYouTubeSongs(fullUrl)
         }.onFailure { Timber.e(it, "fetchPlaylistSongs failed") }
+    }
+
+    override suspend fun importFromLink(link: String): Result<Playlist> = withContext(Dispatchers.IO) {
+        runCatching {
+            val imported = linkImporter.import(link).getOrThrow()
+            val playlist = createPlaylist(
+                imported.name, imported.description, imported.coverUrl, imported.source, imported.sourceUrl
+            ).getOrThrow()
+            addSongsToPlaylist(playlist.id, imported.songs).onFailure {
+                deletePlaylist(playlist.id) // don't leave an empty playlist behind
+                throw IllegalStateException("Couldn't save the imported songs. Please try again.", it)
+            }
+            getPlaylistById(playlist.id).getOrThrow()
+        }.onFailure { Timber.e(it, "importFromLink failed") }
     }
 
     private fun isMusicPlaylist(name: String?, uploader: String?): Boolean {

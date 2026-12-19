@@ -1,0 +1,145 @@
+package com.watermelon.app.updater
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.watermelon.core.designsystem.theme.WatermelonRed
+import com.watermelon.core.designsystem.theme.WatermelonRedDark
+import com.watermelon.core.designsystem.theme.WatermelonSpacing
+
+/**
+ * "Update available" pop-up: version, readable release notes, and a download progress bar
+ * that replaces the buttons while the APK downloads.
+ */
+@Composable
+fun UpdateDialog(
+    info: AppUpdater.UpdateInfo,
+    currentVersion: String,
+    isDownloading: Boolean,
+    downloadProgress: Int?,
+    onUpdate: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onLater: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = { if (!isDownloading) onLater() },
+        properties = DialogProperties(dismissOnClickOutside = !isDownloading, dismissOnBackPress = !isDownloading)
+    ) {
+        Card(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            // Header band with the app icon
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(WatermelonRed, WatermelonRedDark)))
+                    .padding(vertical = WatermelonSpacing.lg),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        painter = painterResource(com.watermelon.core.designsystem.R.drawable.app_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Color.White)
+                    )
+                    Spacer(Modifier.height(WatermelonSpacing.sm))
+                    Text(
+                        "Update available",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                    Text(
+                        "v${currentVersion.removePrefix("v")}  →  ${info.version}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+            }
+
+            Column(Modifier.padding(WatermelonSpacing.lg)) {
+                val notes = releaseNotes(info.changelog)
+                if (notes.isNotEmpty()) {
+                    Text("What's new", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Spacer(Modifier.height(WatermelonSpacing.sm))
+                    Column(
+                        Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        notes.forEach { line ->
+                            Row {
+                                Box(Modifier.padding(top = 7.dp).size(6.dp).clip(CircleShape).background(WatermelonRed))
+                                Spacer(Modifier.width(10.dp))
+                                Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(WatermelonSpacing.lg))
+                }
+
+                if (isDownloading) {
+                    val pct = downloadProgress ?: 0
+                    Text("Downloading… $pct%", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(WatermelonSpacing.sm))
+                    LinearProgressIndicator(
+                        progress = { pct / 100f },
+                        color = WatermelonRed,
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
+                    )
+                    Spacer(Modifier.height(WatermelonSpacing.md))
+                    OutlinedButton(onClick = onCancelDownload, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Cancel") }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = onLater, modifier = Modifier.weight(1f).height(48.dp)) { Text("Later") }
+                        Button(
+                            onClick = onUpdate,
+                            colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Update now") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** GitHub release body (markdown) → short plain bullet lines. */
+fun releaseNotes(markdown: String, max: Int = 8): List<String> =
+    markdown.lines()
+        .map { it.trim().trimStart('#', '-', '*', '+', ' ').replace("**", "").replace("`", "").trim() }
+        .filter { it.isNotBlank() && !it.startsWith("Full Changelog", ignoreCase = true) && !it.startsWith("http") }
+        .take(max)

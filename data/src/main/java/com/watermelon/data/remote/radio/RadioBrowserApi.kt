@@ -20,9 +20,24 @@ interface RadioBrowserApi {
         @Query("tag") tag: String? = null,
         @Query("language") language: String? = null,
         @Query("country") country: String? = null,
+        @Query("countrycode") countryCode: String? = null,
         @Query("order") order: String = "votes",
         @Query("reverse") reverse: Boolean = true,
         @Query("limit") limit: Int = 50,
+        @Query("hidebroken") hideBroken: Boolean = true
+    ): List<RadioStationDto>
+
+    /** Most-voted stations worldwide. */
+    @GET("json/stations/topvote/{limit}")
+    suspend fun getTopVoted(
+        @retrofit2.http.Path("limit") limit: Int = 30,
+        @Query("hidebroken") hideBroken: Boolean = true
+    ): List<RadioStationDto>
+
+    /** Stations people are clicking right now. */
+    @GET("json/stations/topclick/{limit}")
+    suspend fun getTrending(
+        @retrofit2.http.Path("limit") limit: Int = 20,
         @Query("hidebroken") hideBroken: Boolean = true
     ): List<RadioStationDto>
 
@@ -41,7 +56,8 @@ data class RadioTag(
 
 data class RadioCountry(
     val name: String,
-    val stationcount: Int
+    val stationcount: Int,
+    val iso_3166_1: String? = null
 )
 
 data class RadioLanguage(

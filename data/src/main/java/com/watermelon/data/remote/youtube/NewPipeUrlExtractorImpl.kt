@@ -2,18 +2,15 @@ package com.watermelon.data.remote.youtube
 
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.watermelon.domain.importer.PlaylistLinks
 import com.watermelon.domain.model.YtDlpMetadata
 import com.watermelon.domain.repository.UrlExtractorRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import timber.log.Timber
 import javax.inject.Inject
@@ -30,7 +27,6 @@ class NewPipeUrlExtractorImpl @Inject constructor(
 ) : UrlExtractorRepository {
 
     private val youtube by lazy { org.schabi.newpipe.extractor.ServiceList.YouTube }
-    private val json = Json { ignoreUnknownKeys = true }
     private val extractorMutex = Mutex()
 
     companion object {
@@ -82,8 +78,16 @@ class NewPipeUrlExtractorImpl @Inject constructor(
         }
     }
 
+    // "ytsearch:<title artist>" -> YouTube video URL, so each imported song is searched only once.
+    private val searchMatches = ConcurrentHashMap<String, String>()
+
     override suspend fun extractAudioUrl(sourceUrl: String): Result<String> = withContext(Dispatchers.IO) {
         initializer.ensureInitialized()
+        if (sourceUrl.startsWith(PlaylistLinks.YT_SEARCH_PREFIX)) {
+            val videoUrl = runCatching { resolveSearch(sourceUrl.removePrefix(PlaylistLinks.YT_SEARCH_PREFIX)) }
+                .getOrElse { return@withContext Result.failure(it) }
+            return@withContext extractAudioUrl(videoUrl)
+        }
         var lastException: Throwable? = null
 
         // If it's already a direct audio file (non-YouTube), pass through
@@ -101,69 +105,67 @@ class NewPipeUrlExtractorImpl @Inject constructor(
                 IllegalStateException("Could not extract video ID from $sourceUrl")
             )
 
-        // 0. Local yt-dlp (runs on phone, uses real ISP IP, bypasses datacenter blocks)
         val cached = getCachedUrl(videoId)
         if (cached != null) {
             Timber.i("Audio URL from cache: $cached")
             return@withContext Result.success(cached)
         }
+
+        // 1. NewPipeExtractor — pure Kotlin/Java, typically ~1s.
         runCatching {
+            val started = System.currentTimeMillis()
+            val url = fetchNewPipeAudioUrl(sourceUrl)
+            putCachedUrl(videoId, url)
+            Timber.i("Audio URL from NewPipe in ${System.currentTimeMillis() - started}ms")
+            return@withContext Result.success(url)
+        }.onFailure { e ->
+            Timber.e(e, "NewPipeExtractor failed")
+            lastException = e
+        }
+
+        // 2. Local yt-dlp (runs on the phone's own IP; slower because it starts Python).
+        runCatching {
+            val started = System.currentTimeMillis()
             val ytDlpUrl = fetchYtDlpAudioUrl(sourceUrl)
                 ?: throw IllegalStateException("yt-dlp returned no audio URL")
             putCachedUrl(videoId, ytDlpUrl)
-            Timber.i("Audio URL from yt-dlp: $ytDlpUrl")
+            Timber.i("Audio URL from yt-dlp in ${System.currentTimeMillis() - started}ms")
             return@withContext Result.success(ytDlpUrl)
         }.onFailure { e ->
             Timber.e(e, "yt-dlp failed")
             lastException = e
         }
 
-        // 1. Piped instances (fast proxy)
-        runCatching {
-            val pipedUrl = fetchPipedAudioUrl(videoId)
-                ?: throw IllegalStateException("Piped returned no audio URL")
-            putCachedUrl(videoId, pipedUrl)
-            Timber.i("Audio URL from Piped: $pipedUrl")
-            return@withContext Result.success(pipedUrl)
-        }.onFailure { e ->
-            Timber.e(e, "Piped failed")
-            lastException = e
-        }
-
-        // 2. NewPipeExtractor (bitrate-capped to prevent decoder crashes on low-end devices)
-        runCatching {
-            val streamInfo = StreamInfo.getInfo(youtube, sourceUrl)
-            val audioStream = streamInfo.audioStreams
-                .filter { it.isUrl || !it.content.isNullOrBlank() }
-                .filter { it.averageBitrate <= 192_000 } // Cap at ~192 kbps
-                .maxByOrNull { it.averageBitrate }
-                ?: streamInfo.audioStreams.firstOrNull { it.isUrl || !it.content.isNullOrBlank() }
-                ?: throw IllegalStateException("No audio stream available")
-
-            val candidate = audioStream.url ?: audioStream.content
-            if (candidate.isNullOrBlank()) {
-                throw IllegalStateException("Empty audio stream")
-            }
-            putCachedUrl(videoId, candidate)
-            return@withContext Result.success(candidate)
-        }.onFailure { e ->
-            Timber.e(e, "NewPipeExtractor failed")
-            lastException = e
-        }
-
-        // 3. Cobalt.tools
-        runCatching {
-            val cobaltUrl = fetchCobaltAudioUrl(sourceUrl)
-                ?: throw IllegalStateException("Cobalt returned no audio URL")
-            putCachedUrl(videoId, cobaltUrl)
-            Timber.i("Audio URL from Cobalt: $cobaltUrl")
-            return@withContext Result.success(cobaltUrl)
-        }.onFailure { e ->
-            Timber.e(e, "Cobalt failed")
-            lastException = e
-        }
-
         Result.failure(lastException ?: IllegalStateException("Extraction failed after all attempts"))
+    }
+
+    /** Best YouTube Music match for "title artist", searched on the phone. */
+    private fun resolveSearch(query: String): String {
+        searchMatches[query]?.let { return it }
+        val handler = youtube.searchQHFactory.fromQuery(query, listOf("music_songs"), "")
+        val match = org.schabi.newpipe.extractor.search.SearchInfo.getInfo(youtube, handler)
+            .relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
+            .firstOrNull()
+            ?: throw IllegalStateException("No YouTube match for \"$query\"")
+        val videoId = extractVideoId(match.url)
+            ?: throw IllegalStateException("Bad YouTube match for \"$query\": ${match.url}")
+        val url = "https://www.youtube.com/watch?v=$videoId"
+        searchMatches[query] = url
+        Timber.i("Matched \"$query\" -> $url")
+        return url
+    }
+
+    private fun fetchNewPipeAudioUrl(sourceUrl: String): String {
+        val streams = StreamInfo.getInfo(youtube, sourceUrl).audioStreams
+            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && !it.content.isNullOrBlank() }
+        // Prefer <=160 kbps (smaller = faster start, safe on low-end decoders), then m4a for compatibility.
+        val best = streams
+            .filter { it.averageBitrate in 1..160_000 }
+            .sortedWith(compareByDescending<AudioStream> { it.averageBitrate }.thenBy { if (it.format == MediaFormat.M4A) 0 else 1 })
+            .firstOrNull()
+            ?: streams.firstOrNull()
+            ?: throw IllegalStateException("No progressive audio stream available")
+        return best.content
     }
 
     private val YOUTUBE_VIDEO_ID_REGEX = Regex(
@@ -172,35 +174,6 @@ class NewPipeUrlExtractorImpl @Inject constructor(
 
     private fun extractVideoId(sourceUrl: String): String? {
         return YOUTUBE_VIDEO_ID_REGEX.find(sourceUrl)?.groupValues?.get(1)
-    }
-
-    private fun fetchPipedAudioUrl(videoId: String): String? {
-        val pipedInstances = listOf(
-            "https://pipedapi.kavin.rocks",
-            "https://api.piped.projectmainstreet.org",
-            "https://pipedapi.adminforge.de"
-        )
-        for (baseUrl in pipedInstances) {
-            try {
-                val request = Request.Builder()
-                    .url("$baseUrl/streams/$videoId")
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                    .build()
-                okHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use
-                    val body = response.body?.string() ?: return@use
-                    val parsed = json.parseToJsonElement(body).jsonObject
-                    val audioStreams = parsed["audioStreams"]?.jsonArray
-                    if (!audioStreams.isNullOrEmpty()) {
-                        val url = audioStreams[0].jsonObject["url"]?.jsonPrimitive?.content
-                        if (!url.isNullOrBlank()) return url
-                    }
-                }
-            } catch (_: Exception) {
-                continue
-            }
-        }
-        return null
     }
 
     private fun fetchYtDlpAudioUrl(sourceUrl: String): String? {
@@ -219,38 +192,6 @@ class NewPipeUrlExtractorImpl @Inject constructor(
         } catch (e: Exception) {
             Timber.e(e, "yt-dlp extraction failed")
             null
-        }
-    }
-
-    private fun fetchCobaltAudioUrl(sourceUrl: String): String? {
-        try {
-            val bodyJson = """{"url":"$sourceUrl","downloadMode":"audio","audioFormat":"best"}"""
-            val requestBody = bodyJson.toRequestBody("application/json".toMediaType())
-
-            val request = Request.Builder()
-                .url("https://api.cobalt.tools/api/json")
-                .header("Accept", "application/json")
-                .header("Content-Type", "application/json")
-                .post(requestBody)
-                .build()
-
-            okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Timber.e("Cobalt audio fetch failed: HTTP ${response.code}")
-                    return null
-                }
-                val body = response.body?.string() ?: return null
-                val parsed = json.parseToJsonElement(body).jsonObject
-                val status = parsed["status"]?.jsonPrimitive?.content ?: return null
-                return when (status) {
-                    "stream", "tunnel" -> parsed["url"]?.jsonPrimitive?.content
-                    "picker" -> parsed["picker"]?.jsonArray?.firstOrNull()
-                        ?.jsonObject?.get("url")?.jsonPrimitive?.content
-                    else -> null
-                }
-            }
-        } catch (_: Exception) {
-            return null
         }
     }
 }

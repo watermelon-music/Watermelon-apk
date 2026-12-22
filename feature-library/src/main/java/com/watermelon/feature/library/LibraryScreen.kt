@@ -303,7 +303,7 @@ fun LibraryScreen(
     }
 
     if (showDeleteDialog != null) {
-        AlertDialog(
+        AlertDialog(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shape = com.watermelon.core.designsystem.component.WatermelonDialogShape, 
             onDismissRequest = { showDeleteDialog = null },
             title = { Text("Delete Playlist") },
             text = { Text("Delete \"${showDeleteDialog?.name}\"? This cannot be undone.") },
@@ -389,7 +389,7 @@ fun LibraryScreen(
     }
 
     if (showPaywall) {
-        AlertDialog(
+        AlertDialog(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shape = com.watermelon.core.designsystem.component.WatermelonDialogShape, 
             onDismissRequest = { showPaywall = false },
             title = { Text("Playlist limit reached") },
             text = {
@@ -414,13 +414,13 @@ fun LibraryScreen(
     if (showEditDialog != null) {
         var editName by rememberSaveable { mutableStateOf(showEditDialog?.name ?: "") }
         var editDesc by rememberSaveable { mutableStateOf(showEditDialog?.description ?: "") }
-        AlertDialog(
+        AlertDialog(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shape = com.watermelon.core.designsystem.component.WatermelonDialogShape, 
             onDismissRequest = { showEditDialog = null },
             title = { Text("Edit Playlist") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("Name") })
-                    OutlinedTextField(value = editDesc, onValueChange = { editDesc = it }, label = { Text("Description") })
+                    OutlinedTextField(colors = com.watermelon.core.designsystem.component.watermelonTextFieldColors(), value = editName, onValueChange = { editName = it }, label = { Text("Name") })
+                    OutlinedTextField(colors = com.watermelon.core.designsystem.component.watermelonTextFieldColors(), value = editDesc, onValueChange = { editDesc = it }, label = { Text("Description") })
                 }
             },
             confirmButton = {
@@ -457,7 +457,7 @@ fun LibraryScreen(
     showQrDialog?.let { playlist ->
         // The share code lets a friend's scan copy this playlist even though it is private.
         val deepLink = viewModel.shareLink(playlist.id, playlist.shareCode.orEmpty())
-        AlertDialog(
+        AlertDialog(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shape = com.watermelon.core.designsystem.component.WatermelonDialogShape, 
             onDismissRequest = { showQrDialog = null },
             title = { Text("${playlist.name} — QR Code") },
             text = {
@@ -1040,7 +1040,7 @@ private fun DownloadsPlaceholder(
     }
 
     if (songToDelete != null) {
-        AlertDialog(
+        AlertDialog(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shape = com.watermelon.core.designsystem.component.WatermelonDialogShape, 
             onDismissRequest = { songToDelete = null },
             title = { Text("Delete Download") },
             text = { Text("Remove \"${songToDelete?.title}\" from downloads? This cannot be undone.") },

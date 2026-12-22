@@ -75,7 +75,7 @@ fun NewPlaylistSheet(
     onScan: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = WatermelonSpacing.md)) {
             Text(
                 "New playlist",
@@ -197,7 +197,7 @@ fun ImportPlaylistSheet(
                 }
             }
 
-            OutlinedTextField(
+            OutlinedTextField(colors = com.watermelon.core.designsystem.component.watermelonTextFieldColors(), 
                 value = text,
                 onValueChange = onTextChange,
                 placeholder = { Text("Paste a playlist, album or song link") },
@@ -321,7 +321,7 @@ fun BlendSheet(
     val valid = remember(joinText) {
         PlaylistLinks.blendPartnerId(joinText) != null || com.watermelon.domain.importer.Usernames.looksLikeUsername(joinText)
     }
-    ModalBottomSheet(
+    ModalBottomSheet(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, 
         onDismissRequest = { if (!isBlending) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
@@ -344,7 +344,7 @@ fun BlendSheet(
                 }
             }
 
-            OutlinedButton(onClick = onShareInvite, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            OutlinedButton(colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = androidx.compose.material3.MaterialTheme.colorScheme.primary), border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)), onClick = onShareInvite, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Icon(Icons.Filled.Share, contentDescription = null)
                 Spacer(Modifier.width(WatermelonSpacing.sm))
                 Text("Invite a friend")
@@ -352,7 +352,7 @@ fun BlendSheet(
 
             HorizontalDivider()
             Text("Blend with a friend", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-            OutlinedTextField(
+            OutlinedTextField(colors = com.watermelon.core.designsystem.component.watermelonTextFieldColors(), 
                 value = joinText,
                 onValueChange = onJoinTextChange,
                 placeholder = { Text("Friend's username or Blend link") },

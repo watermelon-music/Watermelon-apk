@@ -323,7 +323,7 @@ fun PlaylistDetailScreen(
     }
 
     if (songToDelete != null) {
-        AlertDialog(
+        AlertDialog(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shape = com.watermelon.core.designsystem.component.WatermelonDialogShape, 
             onDismissRequest = { songToDelete = null },
             title = { Text("Remove Song") },
             text = { Text("Remove \"${songToDelete?.title}\" from this playlist?") },
@@ -944,7 +944,7 @@ private fun CollaborativeCard(
                         Text("Invite friends", fontWeight = FontWeight.SemiBold)
                     }
                 } else {
-                    OutlinedButton(
+                    OutlinedButton(colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = androidx.compose.material3.MaterialTheme.colorScheme.primary), border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)), 
                         onClick = { confirmLeave = true },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()

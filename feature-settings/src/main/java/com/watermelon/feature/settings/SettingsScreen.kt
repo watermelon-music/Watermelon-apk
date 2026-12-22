@@ -150,7 +150,7 @@ fun SettingsScreen(
                 title = "Share App",
                 subtitle = "Invite friends",
                 onClick = {
-                    val shareText = "Check out Watermelon - the best free music app! 🍉\n\nDownload directly to your phone with one click:\n" + com.watermelon.data.BuildConfig.WATERMELON_API_URL.trimEnd('/') + "/share"
+                    val shareText = "Check out Watermelon - the best free music app! 🍉\n\nGet it here:\n" + com.watermelon.data.BuildConfig.WEBSITE_URL.trimEnd('/') + "/#install"
                     val cacheFile = java.io.File(context.cacheDir, "watermelon_share.jpg")
                     try {
                         if (!cacheFile.exists()) {

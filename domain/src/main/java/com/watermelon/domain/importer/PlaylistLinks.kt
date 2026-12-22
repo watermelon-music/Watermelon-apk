@@ -30,11 +30,14 @@ object PlaylistLinks {
 
     private val sharedPlaylist = Regex("(?:watermelon://playlist/|/playlist/)([0-9a-fA-F-]{36})(?:[?&]c=([A-Za-z0-9]{4,16}))?")
 
-    private val collabInvite = Regex("/playlist/([0-9a-fA-F-]{36})\\?(?:[^#\\s]*&)?collab=([A-Za-z0-9]{6,32})")
+    // Invites put the code in ?c= (so older app versions can read it) and mark it with collab=1.
+    // The first invites used ?collab=<code>; both are understood.
+    private val collabInvite = Regex("/playlist/([0-9a-fA-F-]{36})\\?(?:[^#\\s]*&)?c=([A-Za-z0-9]{6,16})&collab=1")
+    private val collabInviteOld = Regex("/playlist/([0-9a-fA-F-]{36})\\?(?:[^#\\s]*&)?collab=([A-Za-z0-9]{6,32})")
 
     /** (playlistId, inviteCode) from a collaborative-playlist invite link, else null. */
     fun collabInvite(text: String): Pair<String, String>? =
-        collabInvite.find(text)?.let { m -> m.groupValues[1].lowercase() to m.groupValues[2] }
+        (collabInvite.find(text) ?: collabInviteOld.find(text))?.let { m -> m.groupValues[1].lowercase() to m.groupValues[2] }
 
     /** (playlistId, shareCode?) from a Watermelon playlist QR or link, else null. */
     fun sharedPlaylist(text: String): Pair<String, String?>? =

@@ -516,7 +516,7 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override fun collabInviteLink(playlist: Playlist): String? {
         val code = playlist.collabCode?.takeIf { playlist.isCollaborative } ?: return null
-        return com.watermelon.data.BuildConfig.WATERMELON_API_URL.trimEnd('/') + "/playlist/${playlist.id}?collab=$code"
+        return com.watermelon.data.BuildConfig.WATERMELON_API_URL.trimEnd('/') + "/playlist/${playlist.id}?c=$code&collab=1"
     }
 
     override suspend fun joinCollaborative(link: String): Result<Playlist> = withContext(Dispatchers.IO) {

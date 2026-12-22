@@ -294,7 +294,8 @@ fun WatermelonNavHost(
                 onShuffleClick = { songs: List<Song> ->
                     playerViewModel.playQueue(songs.shuffled(), 0)
                     navController.navigate(Routes.PLAYER)
-                }
+                },
+                onPlayFrom = { name -> playerViewModel.setPlayingFrom(name) }
             )
         }
         composable(Routes.PLAYER) {

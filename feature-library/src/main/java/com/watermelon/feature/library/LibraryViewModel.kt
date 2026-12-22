@@ -26,7 +26,8 @@ class LibraryViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val downloadRepository: DownloadRepository,
     userActionsRepository: UserActionsRepository,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val blendRepository: com.watermelon.domain.repository.BlendRepository
 ) : ViewModel() {
 
     private val _isLoading = MutableStateFlow(true)
@@ -39,6 +40,7 @@ class LibraryViewModel @Inject constructor(
             kotlinx.coroutines.delay(800)
             _isLoading.value = false
         }
+        syncBlends()
     }
 
     val favorites: StateFlow<List<Song>> = userActionsRepository.getFavorites()
@@ -180,7 +182,7 @@ class LibraryViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _isBlending.value = true
-            playlistRepository.createBlend(partnerId!!)
+            blendRepository.create(partnerId!!)
                 .onSuccess { playlist ->
                     _createMessage.value = "Blend ready: ${playlist.songs.size} songs"
                     onCreated(playlist)
@@ -197,7 +199,7 @@ class LibraryViewModel @Inject constructor(
     fun importFromLink(text: String, onFailed: () -> Unit = {}, onImported: (Playlist) -> Unit) {
         val link = PlaylistLinks.findSupportedLink(text.trim())
         if (link == null) {
-            _createMessage.value = "Paste a YouTube, YouTube Music or Spotify playlist link"
+            _createMessage.value = "Paste a YouTube, YouTube Music, Spotify or JioSaavn playlist link"
             return
         }
         if (_isImporting.value) return
@@ -219,8 +221,15 @@ class LibraryViewModel @Inject constructor(
 
     fun deletePlaylist(playlistId: String) {
         viewModelScope.launch {
-            playlistRepository.deletePlaylist(playlistId)
+            val isBlend = playlists.value.firstOrNull { it.id == playlistId }?.source == PlaylistSource.BLEND
+            // Deleting a Blend removes it for the friend too.
+            if (isBlend) blendRepository.delete(playlistId) else playlistRepository.deletePlaylist(playlistId)
         }
+    }
+
+    /** Picks up Blends a friend started or deleted, and refreshes week-old ones. */
+    fun syncBlends() {
+        viewModelScope.launch { blendRepository.sync() }
     }
 
     fun sharePlaylist(playlistId: String, onResult: (String) -> Unit) {

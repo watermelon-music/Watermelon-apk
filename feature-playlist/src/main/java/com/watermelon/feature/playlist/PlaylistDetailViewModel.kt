@@ -23,8 +23,38 @@ import javax.inject.Inject
 class PlaylistDetailViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val authRepository: AuthRepository,
-    private val downloadRepository: com.watermelon.domain.repository.DownloadRepository
+    private val downloadRepository: com.watermelon.domain.repository.DownloadRepository,
+    private val blendRepository: com.watermelon.domain.repository.BlendRepository
 ) : ViewModel() {
+
+    /** Who this Blend is with (both people's photos), or null for other playlists. */
+    private val _blendInfo = MutableStateFlow<com.watermelon.domain.model.BlendInfo?>(null)
+    val blendInfo: StateFlow<com.watermelon.domain.model.BlendInfo?> = _blendInfo.asStateFlow()
+
+    private val _isRefreshingBlend = MutableStateFlow(false)
+    val isRefreshingBlend: StateFlow<Boolean> = _isRefreshingBlend.asStateFlow()
+
+    private fun loadBlendInfo(playlist: Playlist) {
+        if (playlist.source != com.watermelon.domain.model.PlaylistSource.BLEND) {
+            _blendInfo.value = null
+            return
+        }
+        viewModelScope.launch { _blendInfo.value = blendRepository.infoForPlaylist(playlist.id) }
+    }
+
+    /** Rebuilds this Blend now from both people's latest taste. */
+    fun refreshBlend() {
+        val id = _playlist.value?.id ?: return
+        if (_isRefreshingBlend.value) return
+        viewModelScope.launch {
+            _isRefreshingBlend.value = true
+            blendRepository.sync(force = true)
+                .onSuccess { _downloadMessage.value = "Blend refreshed" }
+                .onFailure { _downloadMessage.value = "Couldn't refresh the Blend. Try again." }
+            loadPlaylist(id)
+            _isRefreshingBlend.value = false
+        }
+    }
 
     /** Progress of the running (or last) "download playlist" batch. */
     val downloadProgress: StateFlow<com.watermelon.domain.model.PlaylistDownloadProgress?> = downloadRepository.playlistProgress
@@ -90,6 +120,7 @@ class PlaylistDetailViewModel @Inject constructor(
             playlistRepository.getPlaylistById(id)
                 .onSuccess { remote ->
                     _playlist.value = remote
+                    loadBlendInfo(remote)
                     val currentUserIdVal = authRepository.getCurrentUserId()
                     if (remote.ownerId == currentUserIdVal) {
                         playlistRepository.getUserPlaylists()

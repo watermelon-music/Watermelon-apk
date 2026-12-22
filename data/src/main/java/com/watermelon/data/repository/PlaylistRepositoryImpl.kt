@@ -269,6 +269,15 @@ class PlaylistRepositoryImpl @Inject constructor(
             }.onFailure { Timber.e(it, "addSongsToPlaylist failed") }
         }
 
+    override suspend fun replaceSongs(playlistId: String, songs: List<Song>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                client.postgrest.from("playlist_songs").delete { filter { eq("playlist_id", playlistId) } }
+                addSongsToPlaylist(playlistId, songs).getOrThrow()
+                    .also { if (it == 0) refreshPlaylists() }
+            }.onFailure { Timber.e(it, "replaceSongs failed for playlistId=$playlistId") }
+        }
+
     override suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {

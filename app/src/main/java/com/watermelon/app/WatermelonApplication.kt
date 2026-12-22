@@ -96,6 +96,7 @@ class WatermelonApplication : Application() {
      */
     private fun initDailyMix() {
         DailyMixWorker.schedule(this)
+        com.watermelon.data.work.BlendSyncWorker.schedule(this)
         appScope.launch {
             delay(3_000) // let startup and the first screen finish first
             dailyMixRepository.refreshIfDue()

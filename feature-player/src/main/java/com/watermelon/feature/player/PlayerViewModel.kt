@@ -47,6 +47,8 @@ import javax.inject.Inject
 enum class RepeatMode { NONE, ONE, ALL }
 
 data class PlayerUiState(
+    /** Name of the playlist or Blend the queue came from ("From …" in the player), if any. */
+    val playingFrom: String? = null,
     val isPlaying: Boolean = false,
     val currentTitle: String = "",
     val currentArtist: String = "",
@@ -132,6 +134,12 @@ class PlayerViewModel @Inject constructor(
     private var pendingResume: Pair<String, Long>? = null
     /** Song id + position for a "Continue Listening" start (a normal play, not a recovery). */
     private var pendingContinue: Pair<String, Long>? = null
+    private var pendingPlayingFrom: String? = null
+
+    /** The next [playQueue] comes from the playlist/Blend [name]; any other queue clears it. */
+    fun setPlayingFrom(name: String?) {
+        pendingPlayingFrom = name
+    }
     private val resumePrefs by lazy { context.getSharedPreferences("resume_positions", Context.MODE_PRIVATE) }
     private var lastPositionSaveMs = 0L
 
@@ -413,6 +421,8 @@ class PlayerViewModel @Inject constructor(
      */
     fun playQueue(songs: List<Song>, startIndex: Int = 0, resume: Boolean = false) {
         if (songs.isEmpty()) return
+        _uiState.update { it.copy(playingFrom = pendingPlayingFrom) }
+        pendingPlayingFrom = null
         if (resume) {
             songs.getOrNull(startIndex)?.let { song ->
                 val saved = resumePrefs.getLong(song.id, 0L)

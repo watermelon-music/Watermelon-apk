@@ -95,6 +95,10 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindBlendRepository(impl: com.watermelon.data.repository.BlendRepositoryImpl): com.watermelon.domain.repository.BlendRepository
+
+    @Binds
+    @Singleton
     abstract fun bindLyricsRepository(impl: LyricsRepositoryImpl): LyricsRepository
 
     @Binds

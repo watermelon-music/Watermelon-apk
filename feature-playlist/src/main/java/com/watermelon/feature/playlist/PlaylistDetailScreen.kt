@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,6 +61,8 @@ fun PlaylistDetailScreen(
     onSongClick: (Song, List<Song>) -> Unit,
     onShuffleClick: (List<Song>) -> Unit = {},
     onPlayAllClick: (List<Song>) -> Unit = {},
+    /** Called with the playlist's name right before any of its songs start playing. */
+    onPlayFrom: (String) -> Unit = {},
     viewModel: PlaylistDetailViewModel = hiltViewModel()
 ) {
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
@@ -73,6 +76,8 @@ fun PlaylistDetailScreen(
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
     val downloadMessage by viewModel.downloadMessage.collectAsStateWithLifecycle()
+    val blendInfo by viewModel.blendInfo.collectAsStateWithLifecycle()
+    val isRefreshingBlend by viewModel.isRefreshingBlend.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(downloadMessage) {
         downloadMessage?.let {
@@ -157,12 +162,19 @@ fun PlaylistDetailScreen(
                         playlist?.let { viewModel.importPlaylist(it) }
                         Toast.makeText(context, "Playlist imported to library! 🍉", Toast.LENGTH_SHORT).show()
                     },
-                    onPlayAllClick = onPlayAllClick,
-                    onShuffleClick = onShuffleClick,
+                    onPlayAllClick = { list -> playlist?.name?.let(onPlayFrom); onPlayAllClick(list) },
+                    onShuffleClick = { list -> playlist?.name?.let(onPlayFrom); onShuffleClick(list) },
                     allDownloaded = songs.isNotEmpty() && songs.all { it.songId in downloadedIds },
                     isDownloading = batch != null && !batch.isFinished,
                     onDownloadClick = { viewModel.downloadPlaylist() }
                 )
+            }
+
+            // ── Blend: both people's photos ───────────────────────
+            blendInfo?.let { info ->
+                item(key = "blend_members") {
+                    BlendMembersCard(info, isRefreshing = isRefreshingBlend, onRefresh = { viewModel.refreshBlend() })
+                }
             }
 
             // ── Non-music items (podcasts, trailers, vlogs…) in an owned playlist ──
@@ -263,6 +275,7 @@ fun PlaylistDetailScreen(
                     song = song,
                     onClick = {
                         val allSongs = songs.map { it.toSong() }
+                        playlist?.name?.let(onPlayFrom)
                         onSongClick(song.toSong(), allSongs)
                     },
                     onDelete = if (isOwned) { { songToDelete = song } } else null
@@ -657,6 +670,102 @@ private fun PlaylistDownloadCard(
                     }
                 }
             }
+        }
+    }
+}
+
+/** "You + Friend" with both profile photos overlapping, when it was refreshed, and Refresh. */
+@Composable
+private fun BlendMembersCard(
+    info: com.watermelon.domain.model.BlendInfo,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = adaptiveHorizontalPadding(), vertical = WatermelonSpacing.sm),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            BlendAvatars(info.myAvatarUrl, info.myName, info.partnerAvatarUrl, info.partnerName, size = 44.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${info.myName} + ${info.partnerName}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val updated = info.lastRefreshedAt?.let { at ->
+                    val days = ((System.currentTimeMillis() - at) / 86_400_000L).toInt()
+                    when (days) {
+                        0 -> "Updated today"
+                        1 -> "Updated yesterday"
+                        else -> "Updated $days days ago"
+                    } + " · refreshes every ${com.watermelon.domain.model.BlendInfo.REFRESH_DAYS} days"
+                }
+                Text(
+                    when {
+                        !info.includesPartner -> "Waiting for ${info.partnerName} to open Watermelon; their songs join on the next refresh"
+                        updated != null -> updated
+                        else -> "Songs you both like come first"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
+            if (info.blendId.isNotEmpty()) {
+                if (isRefreshing) {
+                    CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    TextButton(onClick = onRefresh) { Text("Refresh") }
+                }
+            }
+        }
+    }
+}
+
+/** Two round profile photos, the friend's tucked behind; initials when there's no photo. */
+@Composable
+internal fun BlendAvatars(
+    myAvatarUrl: String?,
+    myName: String,
+    partnerAvatarUrl: String?,
+    partnerName: String,
+    size: androidx.compose.ui.unit.Dp
+) {
+    Box(Modifier.width(size * 1.6f).height(size)) {
+        BlendAvatar(partnerAvatarUrl, partnerName, size, Modifier.align(Alignment.CenterEnd))
+        BlendAvatar(myAvatarUrl, myName, size, Modifier.align(Alignment.CenterStart))
+    }
+}
+
+@Composable
+private fun BlendAvatar(url: String?, name: String, size: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+    Box(
+        modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+            .background(WatermelonRed.copy(alpha = 0.85f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            name.trim().take(1).uppercase(),
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+        )
+        if (!url.isNullOrBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().clip(CircleShape)
+            )
         }
     }
 }

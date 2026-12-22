@@ -30,6 +30,8 @@ interface PlaylistRepository {
     /** Removes songs that aren't music (see MusicFilter) from a playlist; returns how many. */
     suspend fun removeNonMusic(playlistId: String): Result<Int>
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit>
+    /** Replaces every song in [playlistId] with [songs], in order (used to refresh Blends). */
+    suspend fun replaceSongs(playlistId: String, songs: List<Song>): Result<Int>
     suspend fun deletePlaylist(playlistId: String): Result<Unit>
     suspend fun sharePlaylist(playlistId: String): Result<String>
     suspend fun editPlaylist(playlistId: String, name: String, description: String?): Result<Unit>

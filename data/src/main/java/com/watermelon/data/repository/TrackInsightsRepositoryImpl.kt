@@ -118,6 +118,7 @@ object UpNextFilter {
         return candidates.asSequence()
             .filter { it.id != current.id }
             .filter { it.durationMs == 0L || it.durationMs in 60_000L..600_000L } // songs, not shorts or hour-long mixes
+            .filter { com.watermelon.domain.importer.MusicFilter.isMusic(it.title, it.durationMs) } // no podcasts, trailers, vlogs…
             .filter { c -> variantWords.none { w -> w in c.title.lowercase() && w !in currentLower } }
             .filter { c -> core(c.title).let { it.isNotEmpty() && seenCores.add(it) } } // drops other versions of this song
             .filter { c -> (perArtist.merge(c.artistName.lowercase(), 1, Int::plus) ?: 1) <= 2 }

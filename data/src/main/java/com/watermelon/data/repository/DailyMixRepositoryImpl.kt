@@ -126,6 +126,7 @@ class DailyMixRepositoryImpl @Inject constructor(
         val songs = (repeats + interleaveByArtist(discovered))
             .distinctBy { it.id }
             .filter { it.id !in skipped }
+            .filter { com.watermelon.domain.importer.MusicFilter.isMusic(it.title, it.durationMs) }
             .filter { seenTitles.add(it.title.lowercase().take(24)) } // drop near-duplicate uploads
             .filter { perArtist.merge(cleanArtist(it.artistName), 1, Int::plus)!! <= MAX_PER_ARTIST }
             .take(MIX_SIZE)
@@ -142,6 +143,7 @@ class DailyMixRepositoryImpl @Inject constructor(
     override fun pickNext(currentSong: Song, excludeIds: Set<String>): Song? {
         val candidates = _dailyMix.value?.songs.orEmpty()
             .filter { it.id != currentSong.id && it.id !in excludeIds }
+            .filter { com.watermelon.domain.importer.MusicFilter.isMusic(it.title, it.durationMs) }
         val artist = cleanArtist(currentSong.artistName)
         return candidates.firstOrNull { cleanArtist(it.artistName) == artist } ?: candidates.firstOrNull()
     }

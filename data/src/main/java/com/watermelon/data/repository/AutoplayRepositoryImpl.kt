@@ -76,8 +76,10 @@ class AutoplayRepositoryImpl @Inject constructor(
 
         // 1. YouTube's own "Up next" for this song (remixes/covers already filtered out),
         // 2. today's mix from yesterday's listening, 3. the search-based engine.
-        trackInsights.cached(currentSong.id)?.upNext?.firstOrNull { it.id !in excludeSet }?.let { return it }
-        dailyMixRepository.pickNext(currentSong, excludeSet)?.let { return it }
+        // Every source must give music: no podcasts, trailers, interviews, vlogs, shorts or long mixes.
+        fun Song.isMusic() = com.watermelon.domain.importer.MusicFilter.isMusic(title, durationMs)
+        trackInsights.cached(currentSong.id)?.upNext?.firstOrNull { it.id !in excludeSet && it.isMusic() }?.let { return it }
+        dailyMixRepository.pickNext(currentSong, excludeSet)?.takeIf { it.isMusic() }?.let { return it }
 
         // Refill cache if running low
         if (recommendationCache.size < REFILL_THRESHOLD) {
@@ -92,7 +94,7 @@ class AutoplayRepositoryImpl @Inject constructor(
         // Pop the best available candidate that is not excluded
         while (recommendationCache.isNotEmpty()) {
             val candidate = recommendationCache.removeFirst()
-            if (candidate.id !in excludeSet) {
+            if (candidate.id !in excludeSet && candidate.isMusic()) {
                 return candidate
             }
         }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,20 +78,21 @@ fun AdFreeButton(onClick: () -> Unit) {
                 .padding(end = 4.dp)
                 .clip(RoundedCornerShape(50))
                 .background(WatermelonRed.copy(alpha = 0.16f))
+                .clickable(onClickLabel = "Add more ad-free time", onClick = onClick)
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             Text("Ad-free ${minutes}m", style = MaterialTheme.typography.labelMedium, color = WatermelonRed)
         }
     } else {
         IconButton(onClick = onClick) {
-            Icon(Icons.Filled.Redeem, contentDescription = "Go ad-free for 1 hour")
+            Icon(Icons.Filled.Redeem, contentDescription = "Go ad-free")
         }
     }
 }
 
 /**
- * Lets the listener opt in to rewarded videos, one at a time; the third completed video
- * starts a 1-hour ad-free pass. Music pauses while a video plays and resumes after.
+ * Lets the listener opt in to rewarded videos, one at a time; each completed video adds
+ * 10 ad-free minutes (3 videos = 30 minutes). Music pauses while a video plays.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,6 +105,7 @@ fun AdFreeSheet(
     val context = LocalContext.current
     val watched by AdFree.videosWatched.collectAsState()
     val active by AdFree.active.collectAsState()
+    val until by AdFree.until.collectAsState()
     var ad by remember { mutableStateOf<RewardedInterstitialAd?>(null) }
     var loading by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
@@ -116,8 +119,8 @@ fun AdFreeSheet(
     }
 
     // Load the next video whenever none is ready.
-    LaunchedEffect(ad, loadAttempt, active) {
-        if (ad != null || active) return@LaunchedEffect
+    LaunchedEffect(ad, loadAttempt) {
+        if (ad != null) return@LaunchedEffect
         loading = true
         loadFailed = false
         RewardedInterstitialAd.load(
@@ -148,32 +151,34 @@ fun AdFreeSheet(
         ) {
             Icon(Icons.Filled.Redeem, contentDescription = null, tint = WatermelonRed, modifier = Modifier.size(40.dp))
             Spacer(Modifier.height(12.dp))
+            val minutesLeft = ((until - System.currentTimeMillis()).coerceAtLeast(0) / 60_000).toInt() + 1
             Text(
-                if (active) "You're ad-free" else "Go ad-free for 1 hour",
+                if (active) "Ad-free for $minutesLeft min" else "Go ad-free",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                if (active) "No ads anywhere in Watermelon until your hour is up."
-                else "Watch ${AdFree.VIDEOS_REQUIRED} short videos and enjoy Watermelon with no ads for the next hour. Your music pauses while a video plays.",
+                "Every short video you watch gives you ${AdFree.MINUTES_PER_VIDEO} minutes with no ads anywhere in Watermelon. " +
+                    "Watch ${AdFree.SUGGESTED_VIDEOS} for ${AdFree.SUGGESTED_VIDEOS * AdFree.MINUTES_PER_VIDEO} minutes. Your music pauses while a video plays.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
-            if (!active) {
+            run {
+                val inRun = watched.coerceAtMost(AdFree.SUGGESTED_VIDEOS)
                 Spacer(Modifier.height(20.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(AdFree.VIDEOS_REQUIRED) { i ->
+                    repeat(AdFree.SUGGESTED_VIDEOS) { i ->
                         Box(
                             Modifier
                                 .size(width = 44.dp, height = 6.dp)
                                 .clip(CircleShape)
-                                .background(if (i < watched) WatermelonRed else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))
+                                .background(if (i < inRun) WatermelonRed else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))
                         )
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("$watched of ${AdFree.VIDEOS_REQUIRED} watched", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$inRun of ${AdFree.SUGGESTED_VIDEOS} watched · +${inRun * AdFree.MINUTES_PER_VIDEO} min", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(20.dp))
                 Button(
                     onClick = {
@@ -207,7 +212,7 @@ fun AdFreeSheet(
                         .height(52.dp)
                 ) {
                     when {
-                        ad != null -> Text("Watch video ${watched + 1} of ${AdFree.VIDEOS_REQUIRED}")
+                        ad != null -> Text("Watch a video · +${AdFree.MINUTES_PER_VIDEO} min")
                         loadFailed -> Text("No video available · Try again")
                         else -> {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)

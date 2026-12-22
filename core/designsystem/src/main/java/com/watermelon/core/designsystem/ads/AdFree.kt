@@ -19,9 +19,12 @@ import kotlinx.coroutines.launch
  * ad checks [active] (or [rememberAdFree]) alongside the user's premium plan.
  */
 object AdFree {
-    const val VIDEOS_REQUIRED = 3
-    const val PASS_DURATION_MS = 60 * 60 * 1000L
-    /** Videos watched toward a pass are kept this long, so leaving halfway doesn't lose them. */
+    /** Videos offered in one go on the "Go ad-free" sheet (3 × 10 min = 30 min). */
+    const val SUGGESTED_VIDEOS = 3
+    /** Ad-free time earned by each rewarded video; videos stack. */
+    const val MINUTES_PER_VIDEO = 10
+    private const val MS_PER_VIDEO = MINUTES_PER_VIDEO * 60 * 1000L
+    /** The sheet's "x of 3" count resets after this long without a video. */
     private const val PROGRESS_TTL_MS = 30 * 60 * 1000L
 
     private const val PREFS = "ad_free"
@@ -40,7 +43,7 @@ object AdFree {
     val active: StateFlow<Boolean> = _active.asStateFlow()
 
     private val _videosWatched = MutableStateFlow(0)
-    /** Rewarded videos watched toward the next pass (0..[VIDEOS_REQUIRED]). */
+    /** Rewarded videos watched in the current run (for the sheet's progress). */
     val videosWatched: StateFlow<Int> = _videosWatched.asStateFlow()
 
     fun init(context: Context) {
@@ -52,21 +55,18 @@ object AdFree {
 
     fun isActive(): Boolean = System.currentTimeMillis() < _until.value
 
-    /** Records one completed rewarded video; the third one starts (or extends) a 1-hour pass. */
+    /** Records one completed rewarded video: adds [MINUTES_PER_VIDEO] minutes of ad-free time. */
     fun onVideoRewarded(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val watched = _videosWatched.value + 1
-        android.util.Log.i("AdFree", "video rewarded: $watched of $VIDEOS_REQUIRED")
-        if (watched >= VIDEOS_REQUIRED) {
-            val start = maxOf(System.currentTimeMillis(), _until.value)
-            val newUntil = start + PASS_DURATION_MS
-            prefs.edit().putLong(KEY_UNTIL, newUntil).putInt(KEY_WATCHED, 0).apply()
-            _videosWatched.value = 0
-            setUntil(newUntil)
-        } else {
-            prefs.edit().putInt(KEY_WATCHED, watched).putLong(KEY_WATCHED_AT, System.currentTimeMillis()).apply()
-            _videosWatched.value = watched
-        }
+        val newUntil = maxOf(System.currentTimeMillis(), _until.value) + MS_PER_VIDEO
+        prefs.edit()
+            .putLong(KEY_UNTIL, newUntil)
+            .putInt(KEY_WATCHED, watched)
+            .putLong(KEY_WATCHED_AT, System.currentTimeMillis())
+            .apply()
+        _videosWatched.value = watched
+        setUntil(newUntil)
     }
 
     private fun setUntil(value: Long) {

@@ -7,8 +7,6 @@ import com.watermelon.domain.model.SubscriptionPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import android.app.Activity
@@ -20,9 +18,11 @@ import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAd
 import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAdLoadCallback
 
 /**
- * Lightweight AdManager — only handles SDK initialization and premium status.
- * No pop-ups, no interstitials, no playback interruption.
- * Ads are displayed as static banners embedded in the Home Screen UI.
+ * SDK setup, premium status and the in-app ad-break schedule.
+ *
+ * Breaks are counted in time spent with the app open (never in the background): the first
+ * after 3 minutes, then every 5, 10, 5, 10… minutes. Premium users and anyone with ad-free
+ * time left are skipped. [AdBreakHost] shows the break between songs.
  */
 object AdManager {
     @Volatile
@@ -31,8 +31,30 @@ object AdManager {
 
     private var rewardedAd: RewardedInterstitialAd? = null
 
-    private val _adBreakTriggered = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val adBreakTriggered = _adBreakTriggered.asSharedFlow()
+    private var usageMs = 0L
+    private var breakIndex = 0
+
+    /** Minutes of app use before break [index]: 3, then 5, 10, 5, 10… */
+    fun breakIntervalMs(index: Int): Long = when {
+        index == 0 -> 3
+        index % 2 == 1 -> 5
+        else -> 10
+    } * 60_000L
+
+    /** Adds [ms] of foreground use; true once the next break is due. */
+    fun tick(ms: Long): Boolean {
+        if (isPremium || com.watermelon.core.designsystem.ads.AdFree.isActive()) return false
+        usageMs += ms
+        return usageMs >= breakIntervalMs(breakIndex)
+    }
+
+    /** The break was shown or skipped: start counting toward the next one. */
+    fun onBreakDone() {
+        usageMs = 0L
+        breakIndex++
+    }
+
+    fun isAdReady(): Boolean = rewardedAd != null
 
     fun init(context: Context, authRepository: AuthRepository) {
         com.watermelon.core.designsystem.ads.AdFree.init(context)
@@ -56,27 +78,28 @@ object AdManager {
 
     private fun loadAd(context: Context) {
         if (isPremium) return
+        // Break videos play with sound (AdMob applies the mute setting at load time); other
+        // ads in the app go back to muted as soon as this one has loaded.
+        MobileAds.setAppMuted(false)
         RewardedInterstitialAd.load(
             context,
             AdConfig.getRewardedInterstitialUnitId(),
             AdRequest.Builder().build(),
             object : RewardedInterstitialAdLoadCallback() {
                 override fun onAdLoaded(ad: RewardedInterstitialAd) {
+                    MobileAds.setAppMuted(true)
                     rewardedAd = ad
                 }
                 override fun onAdFailedToLoad(error: LoadAdError) {
+                    MobileAds.setAppMuted(true)
+                    Timber.w("Ad break video failed to load: ${error.message}")
                     rewardedAd = null
                 }
             }
         )
     }
 
-    fun triggerAdBreak() {
-        if (isPremium || com.watermelon.core.designsystem.ads.AdFree.isActive()) return
-        _adBreakTriggered.tryEmit(Unit)
-    }
-
-    fun showAd(activity: Activity, onCompleted: () -> Unit) {
+    fun showAd(activity: Activity, onRewarded: () -> Unit, onCompleted: () -> Unit) {
         if (isPremium) {
             onCompleted()
             return
@@ -95,9 +118,7 @@ object AdManager {
                     onCompleted()
                 }
             }
-            ad.show(activity) { _ ->
-                // User earned reward
-            }
+            ad.show(activity) { _ -> onRewarded() }
         } else {
             loadAd(activity)
             onCompleted()

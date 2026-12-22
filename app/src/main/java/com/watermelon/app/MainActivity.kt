@@ -291,13 +291,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    LaunchedEffect(Unit) {
-                        AdManager.adBreakTriggered.collect {
-                            AdManager.showAd(activity) {
-                                playerViewModel.resume()
-                            }
-                        }
-                    }
+                    com.watermelon.app.ads.AdBreakHost(
+                        activity = activity,
+                        playerState = playerViewModel.uiState,
+                        pauseMusic = { playerViewModel.pause() },
+                        resumeMusic = { playerViewModel.resume() }
+                    )
 
                     val showBottomNav = currentRoute in setOf(
                         Routes.HOME,

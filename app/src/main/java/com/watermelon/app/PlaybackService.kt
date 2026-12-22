@@ -29,7 +29,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import timber.log.Timber
 import javax.inject.Inject
-import com.watermelon.app.ads.AdManager
 import android.media.AudioAttributes
 
 @AndroidEntryPoint
@@ -45,9 +44,6 @@ class PlaybackService : MediaSessionService() {
     private var colorListener: Player.Listener? = null
     private var playbackListener: Player.Listener? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var playbackTimerJob: kotlinx.coroutines.Job? = null
-    private var accumulatedPlaybackTimeMs: Long = 0L
-    private val AD_BREAK_INTERVAL_MS: Long = 4 * 60 * 1000L // 4 minutes
 
     override fun onCreate() {
         super.onCreate()
@@ -267,11 +263,6 @@ class PlaybackService : MediaSessionService() {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
-                if (isPlaying) {
-                    startPlaybackTimer()
-                } else {
-                    playbackTimerJob?.cancel()
-                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -284,50 +275,8 @@ class PlaybackService : MediaSessionService() {
         playbackListener?.let { player.addListener(it) }
     }
 
-    private fun startPlaybackTimer() {
-        playbackTimerJob?.cancel()
-        playbackTimerJob = serviceScope.launch {
-            while (isActive) {
-                delay(1000)
-                if (AdManager.isPremium || com.watermelon.core.designsystem.ads.AdFree.isActive()) {
-                    accumulatedPlaybackTimeMs = 0L
-                    continue
-                }
-                accumulatedPlaybackTimeMs += 1000L
-                if (accumulatedPlaybackTimeMs >= AD_BREAK_INTERVAL_MS) {
-                    accumulatedPlaybackTimeMs = 0L
-                    player.pause()
-                    AdManager.triggerAdBreak()
-                    showAdBreakNotification()
-                }
-            }
-        }
-    }
-
-    private fun showAdBreakNotification() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            2,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(this, PLAYBACK_CHANNEL_ID)
-            .setSmallIcon(R.drawable.app_logo)
-            .setContentTitle("Ad Break")
-            .setContentText("Tap to watch a short ad and resume playback")
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(AD_BREAK_NOTIFICATION_ID, notification)
-    }
-
     companion object {
         private const val PLAYBACK_CHANNEL_ID = "watermelon_playback_channel_v5"
         private const val NOTIFICATION_ID = 1
-        private const val AD_BREAK_NOTIFICATION_ID = 2
     }
 }

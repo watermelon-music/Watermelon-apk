@@ -50,6 +50,8 @@ data class RadioUiState(
     // Global
     val trending: List<RadioStation> = emptyList(),
     val topVoted: List<RadioStation> = emptyList(),
+    /** Language from Settings (radio-browser name), null = all languages. */
+    val languageLabel: String? = "English",
     val selectedGenre: String? = null,
     val genreStations: List<RadioStation> = emptyList(),
     val isGenreLoading: Boolean = false,
@@ -79,8 +81,12 @@ val RadioStation.key: String get() = stationuuid ?: "${name}_${url}"
 @HiltViewModel
 class RadioViewModel @Inject constructor(
     private val api: RadioBrowserApi,
-    private val radioStationRepository: RadioStationRepository
+    private val radioStationRepository: RadioStationRepository,
+    private val languageSettings: com.watermelon.data.settings.LanguageSettings
 ) : ViewModel() {
+
+    /** radio-browser language filter from Settings (English by default); null = every language. */
+    private val language: String? get() = languageSettings.contentLanguage.value.radioKey
 
     private val _uiState = MutableStateFlow(RadioUiState())
     val uiState: StateFlow<RadioUiState> = _uiState.asStateFlow()
@@ -90,7 +96,14 @@ class RadioViewModel @Inject constructor(
     private var countryJob: Job? = null
 
     init {
-        loadGlobal()
+        // Reload the lists whenever the language changes in Settings (and once at start).
+        viewModelScope.launch {
+            languageSettings.contentLanguage.collect { lang ->
+                _uiState.update { it.copy(languageLabel = lang.radioKey?.let { lang.label }) }
+                loadGlobal()
+                _uiState.value.selectedGenre?.let { reloadGenre(it) }
+            }
+        }
         loadCountries()
         observeLocalStations()
     }
@@ -108,8 +121,17 @@ class RadioViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching {
-                val trending = async { api.getTrending(limit = 20).playable() }
-                val top = async { api.getTopVoted(limit = 40).playable() }
+                val lang = language
+                val trending = async {
+                    if (lang == null) api.getTrending(limit = 20).playable()
+                    else api.searchStations(language = lang, order = "clickcount", limit = 20).playable()
+                        .ifEmpty { api.getTrending(limit = 20).playable() }
+                }
+                val top = async {
+                    if (lang == null) api.getTopVoted(limit = 40).playable()
+                    else api.searchStations(language = lang, order = "votes", limit = 40).playable()
+                        .ifEmpty { api.getTopVoted(limit = 40).playable() }
+                }
                 trending.await() to top.await()
             }.onSuccess { (trending, top) ->
                 _uiState.update { it.copy(trending = trending, topVoted = top, isLoading = false) }
@@ -134,6 +156,22 @@ class RadioViewModel @Inject constructor(
         }
     }
 
+    /** Stations for a genre in the chosen language; falls back to every language if none. */
+    private suspend fun genreStations(tag: String): List<RadioStation> {
+        val lang = language
+        val inLanguage = if (lang != null) api.searchStations(tag = tag, language = lang, limit = 60).playable() else emptyList()
+        return inLanguage.ifEmpty { api.searchStations(tag = tag, limit = 60).playable() }
+    }
+
+    private fun reloadGenre(tag: String) {
+        genreJob?.cancel()
+        _uiState.update { it.copy(genreStations = emptyList(), isGenreLoading = true) }
+        genreJob = viewModelScope.launch {
+            val stations = runCatching { genreStations(tag) }.getOrDefault(emptyList())
+            _uiState.update { it.copy(genreStations = stations, isGenreLoading = false) }
+        }
+    }
+
     fun selectSection(section: RadioSection) {
         _uiState.update { it.copy(section = section) }
     }
@@ -146,7 +184,7 @@ class RadioViewModel @Inject constructor(
         }
         _uiState.update { it.copy(selectedGenre = tag, genreStations = emptyList(), isGenreLoading = true) }
         genreJob = viewModelScope.launch {
-            val stations = runCatching { api.searchStations(tag = tag, limit = 60).playable() }
+            val stations = runCatching { genreStations(tag) }
                 .onFailure { Timber.e(it, "Radio genre $tag failed") }
                 .getOrDefault(emptyList())
             _uiState.update { it.copy(genreStations = stations, isGenreLoading = false) }

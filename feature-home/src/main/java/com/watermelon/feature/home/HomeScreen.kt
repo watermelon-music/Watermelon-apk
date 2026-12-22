@@ -858,18 +858,31 @@ private fun FeaturedArtistsRow(
 //  SECTIONS
 // ═══════════════════════════════════════════════════════════
 fun LazyListScope.genreSections(uiState: HomeUiState, onSongClick: (Song, List<Song>) -> Unit) {
-    if (uiState.bollywood.isNotEmpty()) {
-        item(key = "genre_bollywood") {
-            SectionHeader(title = "Bollywood")
-            SongHorizontalRow(songs = uiState.bollywood, onSongClick = onSongClick)
+    // The language chosen in Settings comes first (English by default).
+    if (uiState.languageRow.isNotEmpty()) {
+        item(key = "genre_language_${uiState.language.name}") {
+            SectionHeader(title = "Top in ${uiState.language.label}")
+            SongHorizontalRow(songs = uiState.languageRow, onSongClick = onSongClick)
         }
     }
-    if (uiState.hollywood.isNotEmpty()) {
-        item(key = "genre_hollywood") {
-            SectionHeader(title = "Hollywood")
-            SongHorizontalRow(songs = uiState.hollywood, onSongClick = onSongClick)
+    val bollywoodRow: LazyListScope.() -> Unit = {
+        if (uiState.bollywood.isNotEmpty()) {
+            item(key = "genre_bollywood") {
+                SectionHeader(title = "Bollywood")
+                SongHorizontalRow(songs = uiState.bollywood, onSongClick = onSongClick)
+            }
         }
     }
+    val englishRow: LazyListScope.() -> Unit = {
+        if (uiState.hollywood.isNotEmpty()) {
+            item(key = "genre_hollywood") {
+                SectionHeader(title = "English hits")
+                SongHorizontalRow(songs = uiState.hollywood, onSongClick = onSongClick)
+            }
+        }
+    }
+    if (uiState.language == com.watermelon.domain.model.ContentLanguage.HINDI) { bollywoodRow(); englishRow() }
+    else { englishRow(); bollywoodRow() }
     
     item {
         HomeNativeVideoAd(isPremium = uiState.isPremium, adUnitId = uiState.adUnitId)

@@ -233,7 +233,7 @@ private fun GlobalSection(state: RadioUiState, viewModel: RadioViewModel, onPlay
             return@LazyColumn
         }
 
-        item(key = "trending_header") { WatermelonSectionHeader(title = "Trending now", subtitle = "What people are tuning into") }
+        item(key = "trending_header") { WatermelonSectionHeader(title = "Trending now", subtitle = state.languageLabel?.let { "$it stations · change in Settings" } ?: "What people are tuning into") }
         item(key = "trending") {
             if (state.isLoading) {
                 LazyRow(contentPadding = PaddingValues(horizontal = WatermelonSpacing.md), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -245,7 +245,7 @@ private fun GlobalSection(state: RadioUiState, viewModel: RadioViewModel, onPlay
                 }
             }
         }
-        item(key = "top_header") { WatermelonSectionHeader(title = "Top voted worldwide") }
+        item(key = "top_header") { WatermelonSectionHeader(title = state.languageLabel?.let { "Top voted · $it" } ?: "Top voted worldwide") }
         stationRows(state.topVoted, state.isLoading, state.favoriteKeys, onPlay, viewModel::toggleFavorite, keyPrefix = "top")
     }
 }

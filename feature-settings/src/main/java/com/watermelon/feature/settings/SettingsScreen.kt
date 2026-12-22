@@ -6,6 +6,8 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -19,6 +21,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Policy
@@ -68,6 +72,10 @@ fun SettingsScreen(
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showQualityDialog by rememberSaveable { mutableStateOf(false) }
     val streamQuality by viewModel.streamQuality.collectAsStateWithLifecycle()
+    val lyricsScript by viewModel.lyricsScript.collectAsStateWithLifecycle()
+    val contentLanguage by viewModel.contentLanguage.collectAsStateWithLifecycle()
+    var showLyricsDialog by rememberSaveable { mutableStateOf(false) }
+    var showLanguageDialog by rememberSaveable { mutableStateOf(false) }
 
     val plan = user?.plan ?: SubscriptionPlan.FREE
 
@@ -123,6 +131,18 @@ fun SettingsScreen(
                 title = "Streaming quality",
                 subtitle = "${streamQuality.label} · ${streamQuality.description}",
                 onClick = { showQualityDialog = true }
+            )
+            SettingsItem(
+                icon = Icons.Default.Language,
+                title = "Music & radio language",
+                subtitle = "${contentLanguage.label} · shown first on Home and Radio",
+                onClick = { showLanguageDialog = true }
+            )
+            SettingsItem(
+                icon = Icons.Default.Lyrics,
+                title = "Lyrics language",
+                subtitle = lyricsScript.label,
+                onClick = { showLyricsDialog = true }
             )
             // Autoplay is now permanently enabled and hidden from settings
             SettingsItem(
@@ -233,6 +253,32 @@ fun SettingsScreen(
                 showThemeDialog = false
                 onNavigateToPremium()
             }
+        )
+    }
+
+    if (showLanguageDialog) {
+        ChoiceDialog(
+            title = "Music & radio language",
+            options = com.watermelon.domain.model.ContentLanguage.entries,
+            selected = contentLanguage,
+            label = { it.label },
+            description = { if (it == com.watermelon.domain.model.ContentLanguage.ALL) "No preference" else null },
+            footer = "Radio lists stations in this language, and Home shows its songs first.",
+            onSelect = { viewModel.setContentLanguage(it); showLanguageDialog = false },
+            onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showLyricsDialog) {
+        ChoiceDialog(
+            title = "Lyrics language",
+            options = com.watermelon.domain.model.LyricsScript.entries,
+            selected = lyricsScript,
+            label = { it.label },
+            description = { it.description },
+            footer = "Applies from the next song. Lyrics aren't translated: the words stay the same, only the letters change.",
+            onSelect = { viewModel.setLyricsScript(it); showLyricsDialog = false },
+            onDismiss = { showLyricsDialog = false }
         )
     }
 
@@ -603,4 +649,71 @@ private fun SettingsItem(
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+
+/** A themed single-choice dialog (same look as Streaming quality). */
+@Composable
+private fun <T> ChoiceDialog(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    description: (T) -> String?,
+    footer: String,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        shape = com.watermelon.core.designsystem.component.WatermelonDialogShape,
+        tonalElevation = 0.dp,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)) },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                options.forEach { option ->
+                    val isSelected = option == selected
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .clickable { onSelect(option) }
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                label(option),
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            )
+                            description(option)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(footer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = MaterialTheme.colorScheme.primary) }
+        }
+    )
 }

@@ -8,7 +8,8 @@ import javax.inject.Singleton
 
 @Singleton
 class LyricsRepositoryImpl @Inject constructor(
-    private val api: LyricsApi
+    private val api: LyricsApi,
+    private val languageSettings: com.watermelon.data.settings.LanguageSettings
 ) : LyricsRepository {
 
     override suspend fun getLyrics(artist: String, title: String): Result<String> = runCatching {
@@ -25,10 +26,18 @@ class LyricsRepositoryImpl @Inject constructor(
         for ((wantedTitle, attempt) in attempts) {
             val results = runCatching { attempt() }.getOrDefault(emptyList())
                 .filter { SongTitleCleaner.sameTitle(it.trackName, wantedTitle) }
-            val best = results.firstOrNull { !it.plainLyrics.isNullOrBlank() }
-                ?: results.firstOrNull { !it.syncedLyrics.isNullOrBlank() }
-            if (best != null) {
-                return@runCatching best.plainLyrics?.takeIf { it.isNotBlank() } ?: stripTimestamps(best.syncedLyrics!!)
+            val texts = results.mapNotNull { r ->
+                r.plainLyrics?.takeIf { it.isNotBlank() } ?: r.syncedLyrics?.takeIf { it.isNotBlank() }?.let(::stripTimestamps)
+            }
+            if (texts.isNotEmpty()) {
+                return@runCatching when (languageSettings.lyricsScript.value) {
+                    // LRCLIB often has both a romanized and a native-script version: prefer the
+                    // romanized one, and convert the rest to English letters.
+                    com.watermelon.domain.model.LyricsScript.ENGLISH_LETTERS ->
+                        LyricsScriptPicker.toEnglishLetters(LyricsScriptPicker.preferLatin(texts)!!)
+                    com.watermelon.domain.model.LyricsScript.ORIGINAL ->
+                        texts.minBy { LyricsScriptPicker.latinShare(it) }
+                }
             }
         }
         throw IllegalStateException("No lyrics found")

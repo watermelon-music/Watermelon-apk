@@ -22,8 +22,14 @@ class SettingsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val cachedSongDao: CachedSongDao,
     private val autoplayEngine: AutoplayEngine,
-    private val qualitySettings: com.watermelon.data.settings.StreamQualitySettings
+    private val qualitySettings: com.watermelon.data.settings.StreamQualitySettings,
+    private val languageSettings: com.watermelon.data.settings.LanguageSettings
 ) : ViewModel() {
+
+    val lyricsScript: StateFlow<com.watermelon.domain.model.LyricsScript> = languageSettings.lyricsScript
+    val contentLanguage: StateFlow<com.watermelon.domain.model.ContentLanguage> = languageSettings.contentLanguage
+    fun setLyricsScript(value: com.watermelon.domain.model.LyricsScript) = languageSettings.setLyricsScript(value)
+    fun setContentLanguage(value: com.watermelon.domain.model.ContentLanguage) = languageSettings.setContentLanguage(value)
 
     val streamQuality: StateFlow<com.watermelon.domain.model.StreamQuality> = qualitySettings.quality
 

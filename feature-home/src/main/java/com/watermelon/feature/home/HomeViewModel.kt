@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -43,6 +44,7 @@ class HomeViewModel @Inject constructor(
     private val watermelonRepository: WatermelonRepository,
     private val authRepository: AuthRepository,
     private val dailyMixRepository: DailyMixRepository,
+    private val languageSettings: com.watermelon.data.settings.LanguageSettings,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -218,11 +220,29 @@ class HomeViewModel @Inject constructor(
             "electronic" to { songs: List<Song> -> _uiState.update { it.copy(electronic = songs.take(7)) } }
         )
 
+        observeLanguage()
+
         for ((genre, updateState) in genres) {
             musicCatalogRepository.getSongsByGenre(genre)
                 .catch { emit(emptyList()) }
                 .onEach { songs -> updateState(songs) }
                 .launchIn(viewModelScope)
+        }
+    }
+
+    private var languageJob: kotlinx.coroutines.Job? = null
+
+    /** Orders rows by the language from Settings (English first by default) and loads its own row. */
+    private fun observeLanguage() {
+        languageJob?.cancel()
+        languageJob = viewModelScope.launch {
+            languageSettings.contentLanguage.collectLatest { lang ->
+                _uiState.update { it.copy(language = lang, languageRow = emptyList()) }
+                val query = lang.homeQuery ?: return@collectLatest
+                musicCatalogRepository.search(query)
+                    .catch { emit(emptyList()) }
+                    .collect { songs -> _uiState.update { s -> if (s.language == lang) s.copy(languageRow = songs.take(10)) else s } }
+            }
         }
     }
 
@@ -347,6 +367,8 @@ data class HomeUiState(
     val favorites: List<Song> = emptyList(),
     val trendingMusic: List<Song> = emptyList(),
     val bollywood: List<Song> = emptyList(),
+    val language: com.watermelon.domain.model.ContentLanguage = com.watermelon.domain.model.ContentLanguage.ENGLISH,
+    val languageRow: List<Song> = emptyList(),
     val hollywood: List<Song> = emptyList(),
     val pop: List<Song> = emptyList(),
     val rock: List<Song> = emptyList(),

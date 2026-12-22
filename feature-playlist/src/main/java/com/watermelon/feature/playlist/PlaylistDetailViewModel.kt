@@ -80,6 +80,26 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
+    /** Owner: adds a friend by username; [onDone] clears the field when it worked. */
+    fun addCollaborator(username: String, onDone: () -> Unit) {
+        val id = _playlist.value?.id ?: return
+        if (_isUpdatingCollab.value) return
+        viewModelScope.launch {
+            _isUpdatingCollab.value = true
+            playlistRepository.addCollaboratorByUsername(id, username)
+                .onSuccess {
+                    playlistRepository.getPlaylistById(id).getOrNull()?.let { updated ->
+                        _playlist.value = updated
+                        loadMembers(updated)
+                    }
+                    _downloadMessage.value = "Added @${com.watermelon.domain.importer.Usernames.clean(username)}"
+                    onDone()
+                }
+                .onFailure { _downloadMessage.value = it.message ?: "Couldn't add that person" }
+            _isUpdatingCollab.value = false
+        }
+    }
+
     /** The invite link friends open to join (owner of a collaborative playlist only). */
     fun collabInviteLink(): String? = _playlist.value?.let(playlistRepository::collabInviteLink)
 

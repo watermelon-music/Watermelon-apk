@@ -190,10 +190,11 @@ class LibraryViewModel @Inject constructor(
 
     /** Creates a Blend with the friend in [linkOrCode]; [onCreated] opens it. */
     fun joinBlend(linkOrCode: String, onFailed: () -> Unit = {}, onCreated: (Playlist) -> Unit) {
-        val partnerId = PlaylistLinks.blendPartnerId(linkOrCode)
+        val linkPartner = PlaylistLinks.blendPartnerId(linkOrCode)
+        val byUsername = linkPartner == null && com.watermelon.domain.importer.Usernames.looksLikeUsername(linkOrCode)
         when {
-            partnerId == null -> {
-                _createMessage.value = "Paste the Blend link your friend shared"
+            linkPartner == null && !byUsername -> {
+                _createMessage.value = "Type your friend's username or paste their Blend link"
                 onFailed(); return
             }
             !canCreatePlaylist.value -> {
@@ -204,7 +205,13 @@ class LibraryViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _isBlending.value = true
-            blendRepository.create(partnerId!!)
+            val partnerId = linkPartner ?: blendRepository.userIdForUsername(linkOrCode)
+            if (partnerId == null) {
+                _createMessage.value = "No Watermelon user called @${com.watermelon.domain.importer.Usernames.clean(linkOrCode)}"
+                _isBlending.value = false
+                onFailed(); return@launch
+            }
+            blendRepository.create(partnerId)
                 .onSuccess { playlist ->
                     _createMessage.value = "Blend ready: ${playlist.songs.size} songs"
                     onCreated(playlist)

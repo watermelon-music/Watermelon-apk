@@ -15,6 +15,7 @@ import com.watermelon.domain.repository.PlaylistRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -350,10 +351,24 @@ class BlendRepositoryImpl @Inject constructor(
                 .map { BlendTasteSong(it.song_id, it.title, it.artist, it.cover_url, it.audio_url, it.weight) }
         }.getOrDefault(emptyList())
 
+    /** A friend's public name and photo (profiles are private; see supabase_people_lookup.sql). */
     private suspend fun profile(userId: String): BlendProfileRow? =
         runCatching {
+            client.postgrest.rpc("public_profiles", kotlinx.serialization.json.buildJsonObject {
+                put("p_ids", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(userId))))
+            }).decodeList<BlendProfileRow>().firstOrNull()
+        }.getOrNull() ?: runCatching {
             client.postgrest.from("profiles").select { filter { eq("id", userId) } }.decodeSingleOrNull<BlendProfileRow>()
         }.getOrNull()
+
+    override suspend fun userIdForUsername(username: String): String? = withContext(Dispatchers.IO) {
+        val name = com.watermelon.domain.importer.Usernames.clean(username)
+        runCatching {
+            client.postgrest.rpc("find_user_by_username", kotlinx.serialization.json.buildJsonObject {
+                put("p_username", kotlinx.serialization.json.JsonPrimitive(name))
+            }).decodeList<BlendProfileRow>().firstOrNull()?.id
+        }.onFailure { Timber.w(it, "Username lookup failed") }.getOrNull()
+    }
 
     private suspend fun profileByName(name: String): BlendProfileRow? =
         runCatching {

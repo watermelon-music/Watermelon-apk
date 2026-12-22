@@ -564,8 +564,16 @@ class PlaylistRepositoryImpl @Inject constructor(
                 .select { filter { eq("playlist_id", playlistId) } }
                 .decodeList<com.watermelon.data.remote.supabase.model.PlaylistCollaboratorRow>()
                 .map { it.user_id }
-            (listOf(playlist.ownerId) + collaboratorIds).distinct().map { id ->
-                val profile = runCatching {
+            val ids = (listOf(playlist.ownerId) + collaboratorIds).distinct()
+            // Profiles are private: friends' names and photos come from public_profiles
+            // (supabase_people_lookup.sql); older databases fall back to a direct read.
+            val profiles = runCatching {
+                client.postgrest.rpc("public_profiles", buildJsonObject {
+                    put("p_ids", kotlinx.serialization.json.JsonArray(ids.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                }).decodeList<MemberProfileRow>().associateBy { it.id }
+            }.getOrNull().orEmpty()
+            ids.map { id ->
+                val profile = profiles[id] ?: runCatching {
                     client.postgrest.from("profiles").select { filter { eq("id", id) } }
                         .decodeSingleOrNull<MemberProfileRow>()
                 }.getOrNull()
@@ -577,6 +585,35 @@ class PlaylistRepositoryImpl @Inject constructor(
                 )
             }
         }.onFailure { Timber.w(it, "getMembers failed") }
+    }
+
+    override suspend fun addCollaboratorByUsername(playlistId: String, username: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (isPhone(playlistId)) throw IllegalStateException("Playlists from your phone can't be shared")
+            val name = com.watermelon.domain.importer.Usernames.clean(username)
+            if (!com.watermelon.domain.importer.Usernames.looksLikeUsername(name)) {
+                throw IllegalStateException("Type your friend's username")
+            }
+            try {
+                client.postgrest.rpc("add_playlist_collaborator", buildJsonObject {
+                    put("p_playlist", playlistId)
+                    put("p_username", name)
+                })
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                throw IllegalStateException(
+                    when {
+                        "No Watermelon user" in msg -> "No Watermelon user called @$name"
+                        "That's you" in msg || "That''s you" in msg -> "That's you — add a friend's username"
+                        "Only the owner" in msg -> "Only the owner can add people"
+                        "add_playlist_collaborator" in msg || "function" in msg -> "Adding by username isn't available yet. Please try again later."
+                        else -> "Couldn't add @$name. Try again."
+                    }
+                )
+            }
+            refreshPlaylists() // the server turned collaboration on if it was off
+            Unit
+        }.onFailure { Timber.w(it, "addCollaboratorByUsername failed") }
     }
 
     private fun generateCollabCode(): String {

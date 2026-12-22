@@ -366,7 +366,8 @@ fun PlaylistDetailScreen(
                             context.startActivity(Intent.createChooser(send, "Invite to playlist"))
                         }
                     },
-                    onLeave = { showCollab = false; viewModel.leaveCollaborative(onBackClick) }
+                    onLeave = { showCollab = false; viewModel.leaveCollaborative(onBackClick) },
+                    onAddByUsername = viewModel::addCollaborator
                 )
             }
         }
@@ -826,9 +827,11 @@ private fun CollaborativeCard(
     isUpdating: Boolean,
     onToggle: (Boolean) -> Unit,
     onInvite: () -> Unit,
-    onLeave: () -> Unit
+    onLeave: () -> Unit,
+    onAddByUsername: (String, () -> Unit) -> Unit = { _, _ -> }
 ) {
     var confirmLeave by remember { mutableStateOf(false) }
+    var username by remember { mutableStateOf("") }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -873,6 +876,15 @@ private fun CollaborativeCard(
                     }
                 }
             }
+            if (isOwner && !playlist.isCollaborative) {
+                Spacer(Modifier.height(12.dp))
+                AddByUsernameRow(
+                    value = username,
+                    onValueChange = { username = it },
+                    enabled = !isUpdating,
+                    onAdd = { onAddByUsername(username) { username = "" } }
+                )
+            }
             if (playlist.isCollaborative || !isOwner) {
                 if (members.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
@@ -910,6 +922,13 @@ private fun CollaborativeCard(
                 }
                 Spacer(Modifier.height(12.dp))
                 if (isOwner) {
+                    AddByUsernameRow(
+                        value = username,
+                        onValueChange = { username = it },
+                        enabled = !isUpdating,
+                        onAdd = { onAddByUsername(username) { username = "" } }
+                    )
+                    Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = onInvite,
                         enabled = !isUpdating,
@@ -951,5 +970,37 @@ private fun CollaborativeCard(
                 TextButton(onClick = { confirmLeave = false }) { Text("Cancel", color = MaterialTheme.colorScheme.primary) }
             }
         )
+    }
+}
+
+/** "Add by username": a themed field and an Add button. */
+@Composable
+private fun AddByUsernameRow(value: String, onValueChange: (String) -> Unit, enabled: Boolean, onAdd: () -> Unit) {
+    val ok = com.watermelon.domain.importer.Usernames.looksLikeUsername(value)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = { Text("Friend's username") },
+            leadingIcon = { Text("@", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
+            singleLine = true,
+            enabled = enabled,
+            shape = RoundedCornerShape(14.dp),
+            colors = com.watermelon.core.designsystem.component.watermelonTextFieldColors(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (ok) onAdd() }),
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Button(
+            onClick = onAdd,
+            enabled = enabled && ok,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            modifier = Modifier.height(56.dp)
+        ) { Text("Add", fontWeight = FontWeight.SemiBold) }
     }
 }

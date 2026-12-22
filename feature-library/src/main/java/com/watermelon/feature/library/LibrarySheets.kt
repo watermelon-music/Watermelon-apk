@@ -318,7 +318,9 @@ fun BlendSheet(
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    val valid = remember(joinText) { PlaylistLinks.blendPartnerId(joinText) != null }
+    val valid = remember(joinText) {
+        PlaylistLinks.blendPartnerId(joinText) != null || com.watermelon.domain.importer.Usernames.looksLikeUsername(joinText)
+    }
     ModalBottomSheet(
         onDismissRequest = { if (!isBlending) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -349,11 +351,11 @@ fun BlendSheet(
             }
 
             HorizontalDivider()
-            Text("Got an invite?", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+            Text("Blend with a friend", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
             OutlinedTextField(
                 value = joinText,
                 onValueChange = onJoinTextChange,
-                placeholder = { Text("Paste your friend's Blend link") },
+                placeholder = { Text("Friend's username or Blend link") },
                 singleLine = true,
                 enabled = !isBlending,
                 isError = joinText.isNotBlank() && !valid,

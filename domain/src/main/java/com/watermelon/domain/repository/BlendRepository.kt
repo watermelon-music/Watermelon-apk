@@ -25,4 +25,7 @@ interface BlendRepository {
      * own copy of the same Blend instead of a link to this user's (private) playlist.
      */
     suspend fun inviteLink(): String?
+
+    /** The user id for an exact profile username (a leading @ is fine), or null. */
+    suspend fun userIdForUsername(username: String): String?
 }

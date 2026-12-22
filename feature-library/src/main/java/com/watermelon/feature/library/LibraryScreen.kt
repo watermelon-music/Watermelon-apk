@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import com.watermelon.core.designsystem.theme.WatermelonRed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -114,6 +116,8 @@ fun LibraryScreen(
     var showBlendSheet by rememberSaveable { mutableStateOf(false) }
     var blendText by rememberSaveable { mutableStateOf("") }
     val isBlending by viewModel.isBlending.collectAsStateWithLifecycle()
+    val blendRequestsIn by viewModel.blendRequestsIn.collectAsStateWithLifecycle()
+    val blendRequestsOut by viewModel.blendRequestsOut.collectAsStateWithLifecycle()
     val pendingBlend by viewModel.pendingBlend.collectAsStateWithLifecycle()
     val pendingShared by viewModel.pendingShared.collectAsStateWithLifecycle()
 
@@ -129,7 +133,7 @@ fun LibraryScreen(
     // An opened Blend invite link (watermelon://blend/<id>) opens the Blend sheet, pre-filled.
     LaunchedEffect(pendingBlend) {
         pendingBlend?.let {
-            selectedTab = 0
+            selectedTab = 1
             blendText = it
             showBlendSheet = true
             viewModel.consumePendingBlend()
@@ -188,9 +192,10 @@ fun LibraryScreen(
             viewModel.clearCreateMessage()
         }
     }
-    val tabs = listOf("Playlists", "Favorites", "Feed", "Downloads")
+    val tabs = listOf("Playlists", "Blend", "Favorites", "Feed", "Downloads")
     val tabIcons = listOf(
         Icons.AutoMirrored.Filled.QueueMusic,
+        Icons.Filled.Shuffle,
         Icons.Filled.Favorite,
         Icons.Filled.History,
         Icons.Filled.Download
@@ -298,7 +303,12 @@ fun LibraryScreen(
                 else viewModel.sharePlaylist(playlist.id) { code -> showQrDialog = playlist.copy(shareCode = code) }
             },
             onDeletePlaylist = { showDeleteDialog = it },
-            onTabSelected = { selectedTab = it },
+            onTabSelected = { selectedTab = it; if (it == 1) viewModel.refreshRequests() },
+            blendRequestsIn = blendRequestsIn.filter { it.kind == com.watermelon.domain.model.FriendRequest.Kind.BLEND },
+            blendRequestsOut = blendRequestsOut.filter { it.kind == com.watermelon.domain.model.FriendRequest.Kind.BLEND },
+            onRespondBlend = viewModel::respondToBlend,
+            onCancelRequest = viewModel::cancelRequest,
+            onStartBlend = { showBlendSheet = true },
             tabs = tabs,
             tabIcons = tabIcons
         )
@@ -521,6 +531,11 @@ fun LibraryScreenContent(
     onDeletePlaylist: (Playlist) -> Unit,
     onDeleteDownload: (Song) -> Unit,
     onTabSelected: (Int) -> Unit,
+    blendRequestsIn: List<com.watermelon.domain.model.FriendRequest> = emptyList(),
+    blendRequestsOut: List<com.watermelon.domain.model.FriendRequest> = emptyList(),
+    onRespondBlend: (com.watermelon.domain.model.FriendRequest, Boolean) -> Unit = { _, _ -> },
+    onCancelRequest: (com.watermelon.domain.model.FriendRequest) -> Unit = {},
+    onStartBlend: () -> Unit = {},
     tabs: List<String>,
     tabIcons: List<androidx.compose.ui.graphics.vector.ImageVector>
 ) {
@@ -576,7 +591,8 @@ fun LibraryScreenContent(
                     repeat(5) { ShimmerCard(height = 72.dp) }
                 }
             } else PlaylistList(
-                playlists = playlists,
+                // Blends live on their own tab.
+                playlists = playlists.filter { it.source != com.watermelon.domain.model.PlaylistSource.BLEND },
                 isPremium = isPremium,
                 onPlaylistClick = onPlaylistClick,
                 onPlayPlaylist = onPlayPlaylist,
@@ -588,18 +604,35 @@ fun LibraryScreenContent(
                 onCreatePlaylist = onCreatePlaylist,
                 modifier = Modifier.fillMaxSize()
             )
-            1 -> SongList(
+            1 -> BlendTab(
+                blends = playlists.filter { it.source == com.watermelon.domain.model.PlaylistSource.BLEND },
+                incoming = blendRequestsIn,
+                outgoing = blendRequestsOut,
+                isPremium = isPremium,
+                onStartBlend = onStartBlend,
+                onRespond = onRespondBlend,
+                onCancel = onCancelRequest,
+                onPlaylistClick = onPlaylistClick,
+                onPlayPlaylist = onPlayPlaylist,
+                onShufflePlaylist = onShufflePlaylist,
+                onSharePlaylist = onSharePlaylist,
+                onEditPlaylist = onEditPlaylist,
+                onShowQr = onShowQr,
+                onDeletePlaylist = onDeletePlaylist,
+                onCreatePlaylist = onStartBlend
+            )
+            2 -> SongList(
                 songs = favorites,
                 onSongClick = { onSongClick(it, favorites) },
                 emptyText = "No favorites yet",
                 modifier = Modifier.fillMaxSize()
             )
-            2 -> FeedContent(
+            3 -> FeedContent(
                 recentlyPlayed = recentlyPlayed,
                 onSongClick = { onSongClick(it, recentlyPlayed) },
                 modifier = Modifier.fillMaxSize()
             )
-            3 -> DownloadsPlaceholder(
+            4 -> DownloadsPlaceholder(
                 downloadedSongs = downloadedSongs,
                 onPlaySong = { song -> onSongClick(song, downloadedSongs) },
                 onDeleteDownload = onDeleteDownload
@@ -1158,3 +1191,134 @@ private val PLAYLIST_FILE_TYPES = arrayOf(
     "audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl",
     "audio/x-scpls", "text/plain", "application/octet-stream"
 )
+
+
+/** The Blend tab: requests (to you and from you), a way to start one, and your Blends. */
+@Composable
+private fun BlendTab(
+    blends: List<Playlist>,
+    incoming: List<com.watermelon.domain.model.FriendRequest>,
+    outgoing: List<com.watermelon.domain.model.FriendRequest>,
+    isPremium: Boolean,
+    onStartBlend: () -> Unit,
+    onRespond: (com.watermelon.domain.model.FriendRequest, Boolean) -> Unit,
+    onCancel: (com.watermelon.domain.model.FriendRequest) -> Unit,
+    onPlaylistClick: (Playlist) -> Unit,
+    onPlayPlaylist: (Playlist) -> Unit,
+    onShufflePlaylist: (Playlist) -> Unit,
+    onSharePlaylist: (Playlist) -> Unit,
+    onEditPlaylist: (Playlist) -> Unit,
+    onShowQr: (Playlist) -> Unit,
+    onDeletePlaylist: (Playlist) -> Unit,
+    onCreatePlaylist: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(horizontal = adaptiveHorizontalPadding())) {
+        // Start a Blend
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), MaterialTheme.colorScheme.surfaceVariant)
+                    )
+                )
+                .clickable(onClickLabel = "Start a Blend", onClick = onStartBlend)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.Shuffle, null, tint = MaterialTheme.colorScheme.onPrimary) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Blend with a friend", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Text(
+                    "Send a request by username or share your link. One playlist from both your tastes, refreshed weekly.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+
+        incoming.forEach { r ->
+            BlendRequestRow(
+                title = "${r.otherName} wants to Blend",
+                subtitle = "Accept to make a Blend together",
+                primary = "Accept" to { onRespond(r, true) },
+                secondary = "Decline" to { onRespond(r, false) }
+            )
+        }
+        outgoing.forEach { r ->
+            BlendRequestRow(
+                title = "Waiting for ${r.otherName}",
+                subtitle = "Your Blend appears here when they accept",
+                primary = null,
+                secondary = "Cancel" to { onCancel(r) }
+            )
+        }
+
+        Text(
+            "Your Blends",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 18.dp, bottom = 6.dp)
+        )
+        if (blends.isEmpty()) {
+            Text(
+                "No Blends yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        } else {
+            PlaylistList(
+                playlists = blends,
+                isPremium = isPremium,
+                onPlaylistClick = onPlaylistClick,
+                onPlayPlaylist = onPlayPlaylist,
+                onShufflePlaylist = onShufflePlaylist,
+                onSharePlaylist = onSharePlaylist,
+                onEditPlaylist = onEditPlaylist,
+                onShowQr = onShowQr,
+                onDeletePlaylist = onDeletePlaylist,
+                onCreatePlaylist = onCreatePlaylist,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BlendRequestRow(
+    title: String,
+    subtitle: String,
+    primary: Pair<String, () -> Unit>?,
+    secondary: Pair<String, () -> Unit>
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = secondary.second) { Text(secondary.first, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (primary != null) {
+            Button(
+                onClick = primary.second,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+            ) { Text(primary.first) }
+        }
+    }
+}

@@ -92,6 +92,9 @@ class MainActivity : ComponentActivity() {
     lateinit var authRepository: com.watermelon.domain.repository.AuthRepository
 
     @Inject
+    lateinit var appInbox: com.watermelon.data.inbox.AppInbox
+
+    @Inject
     lateinit var cachedSongDao: com.watermelon.data.local.dao.CachedSongDao
 
     private val premiumViewModel: PremiumViewModel by viewModels()
@@ -212,8 +215,14 @@ class MainActivity : ComponentActivity() {
                 if (info != null) {
                     updateInfo = info
                     showUpdateDialog = true
+                    appInbox.setUpdate(com.watermelon.data.inbox.AppInbox.UpdateNotice(info.version, info.changelog))
                     com.watermelon.app.updater.UpdateNotifier.notifyOnce(context, info)
                 }
+            }
+
+            // The bell's "Update available" opens the same dialog.
+            LaunchedEffect(Unit) {
+                appInbox.openUpdate.collect { if (updateInfo != null) showUpdateDialog = true }
             }
 
             /** Installs the downloaded update, asking for the "install unknown apps" permission first if needed. */

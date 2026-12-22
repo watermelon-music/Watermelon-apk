@@ -595,10 +595,21 @@ class PlaylistRepositoryImpl @Inject constructor(
                 throw IllegalStateException("Type your friend's username")
             }
             try {
-                client.postgrest.rpc("add_playlist_collaborator", buildJsonObject {
-                    put("p_playlist", playlistId)
-                    put("p_username", name)
-                })
+                // Sends an invite; they're added once they accept it (supabase_requests.sql).
+                // Until that migration runs, add them directly as before.
+                try {
+                    client.postgrest.rpc("send_collab_request", buildJsonObject {
+                        put("p_playlist", playlistId)
+                        put("p_username", name)
+                    })
+                } catch (e: Exception) {
+                    val m = e.message.orEmpty()
+                    if ("PGRST202" !in m && "Could not find the function" !in m) throw e
+                    client.postgrest.rpc("add_playlist_collaborator", buildJsonObject {
+                        put("p_playlist", playlistId)
+                        put("p_username", name)
+                    })
+                }
             } catch (e: Exception) {
                 val msg = e.message.orEmpty()
                 throw IllegalStateException(
@@ -606,7 +617,8 @@ class PlaylistRepositoryImpl @Inject constructor(
                         "No Watermelon user" in msg -> "No Watermelon user called @$name"
                         "That's you" in msg || "That''s you" in msg -> "That's you — add a friend's username"
                         "Only the owner" in msg -> "Only the owner can add people"
-                        "add_playlist_collaborator" in msg || "function" in msg -> "Adding by username isn't available yet. Please try again later."
+                        "Already a collaborator" in msg -> "@$name is already in this playlist"
+                        "send_collab_request" in msg || "function" in msg -> "Invites by username aren't available yet. Please try again later."
                         else -> "Couldn't add @$name. Try again."
                     }
                 )

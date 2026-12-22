@@ -27,8 +27,37 @@ class LibraryViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     userActionsRepository: UserActionsRepository,
     private val authRepository: AuthRepository,
-    private val blendRepository: com.watermelon.domain.repository.BlendRepository
+    private val blendRepository: com.watermelon.domain.repository.BlendRepository,
+    private val friendRequests: com.watermelon.domain.repository.FriendRequestRepository
 ) : ViewModel() {
+
+    /** Blend requests to you and from you (shown on the Blend tab). */
+    val blendRequestsIn = friendRequests.incoming
+    val blendRequestsOut = friendRequests.outgoing
+
+    fun refreshRequests() { viewModelScope.launch { friendRequests.refresh() } }
+
+    fun respondToBlend(request: com.watermelon.domain.model.FriendRequest, accept: Boolean) {
+        viewModelScope.launch {
+            friendRequests.respond(request, accept)
+                .onSuccess {
+                    _createMessage.value = if (!accept) "Request declined" else
+                        blendRepository.create(request.otherUserId).fold(
+                            onSuccess = { "Blend with ${request.otherName} is ready" },
+                            onFailure = { it.message ?: "Couldn't create the Blend" }
+                        )
+                }
+                .onFailure { _createMessage.value = it.message ?: "Couldn't answer. Try again." }
+        }
+    }
+
+    fun cancelRequest(request: com.watermelon.domain.model.FriendRequest) {
+        viewModelScope.launch {
+            friendRequests.cancel(request)
+                .onSuccess { _createMessage.value = "Request cancelled" }
+                .onFailure { _createMessage.value = "Couldn't cancel. Try again." }
+        }
+    }
 
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -205,12 +234,31 @@ class LibraryViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _isBlending.value = true
-            val partnerId = linkPartner ?: blendRepository.userIdForUsername(linkOrCode)
-            if (partnerId == null) {
-                _createMessage.value = "No Watermelon user called @${com.watermelon.domain.importer.Usernames.clean(linkOrCode)}"
+            // By username: ask first. The Blend is made when they accept (from their bell).
+            if (linkPartner == null) {
+                val name = com.watermelon.domain.importer.Usernames.clean(linkOrCode)
+                val sent = friendRequests.sendBlend(name)
+                val unavailable = sent.exceptionOrNull() is com.watermelon.domain.model.RequestsUnavailableException
+                if (!unavailable) {
+                    sent.onSuccess { _createMessage.value = "Blend request sent to @$name. It appears here when they accept." }
+                        .onFailure { _createMessage.value = it.message ?: "Couldn't send the request" }
+                    _isBlending.value = false
+                    onFailed(); return@launch
+                }
+                // Requests aren't set up on the server yet: make the Blend straight away (old behaviour).
+                val partner = blendRepository.userIdForUsername(name)
+                if (partner == null) {
+                    _createMessage.value = "No Watermelon user called @$name"
+                    _isBlending.value = false
+                    onFailed(); return@launch
+                }
+                blendRepository.create(partner)
+                    .onSuccess { playlist -> _createMessage.value = "Blend ready: ${playlist.songs.size} songs"; onCreated(playlist) }
+                    .onFailure { e -> _createMessage.value = e.message ?: "Couldn't create the Blend"; onFailed() }
                 _isBlending.value = false
-                onFailed(); return@launch
+                return@launch
             }
+            val partnerId = linkPartner
             blendRepository.create(partnerId)
                 .onSuccess { playlist ->
                     _createMessage.value = "Blend ready: ${playlist.songs.size} songs"

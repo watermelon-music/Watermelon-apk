@@ -228,6 +228,7 @@ fun HomeScreenContent(
                     )
                 },
                 actions = {
+                    if (user != null) InboxBell(snackbarHostState)
                     IconButton(onClick = onSettingsClick) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }

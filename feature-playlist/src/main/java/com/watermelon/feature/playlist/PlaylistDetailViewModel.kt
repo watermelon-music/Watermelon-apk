@@ -92,7 +92,7 @@ class PlaylistDetailViewModel @Inject constructor(
                         _playlist.value = updated
                         loadMembers(updated)
                     }
-                    _downloadMessage.value = "Added @${com.watermelon.domain.importer.Usernames.clean(username)}"
+                    _downloadMessage.value = "Invite sent to @${com.watermelon.domain.importer.Usernames.clean(username)}. They join when they accept."
                     onDone()
                 }
                 .onFailure { _downloadMessage.value = it.message ?: "Couldn't add that person" }

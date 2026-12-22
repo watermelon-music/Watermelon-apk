@@ -46,6 +46,12 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindFriendRequestRepository(
+        impl: com.watermelon.data.repository.FriendRequestRepositoryImpl
+    ): com.watermelon.domain.repository.FriendRequestRepository
+
+    @Binds
+    @Singleton
     abstract fun bindProfileStatsRepository(impl: ProfileStatsRepositoryImpl): ProfileStatsRepository
 
     @Binds

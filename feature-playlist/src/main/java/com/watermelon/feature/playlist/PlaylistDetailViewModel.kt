@@ -22,8 +22,45 @@ import javax.inject.Inject
 @HiltViewModel
 class PlaylistDetailViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val downloadRepository: com.watermelon.domain.repository.DownloadRepository
 ) : ViewModel() {
+
+    /** Progress of the running (or last) "download playlist" batch. */
+    val downloadProgress: StateFlow<com.watermelon.domain.model.PlaylistDownloadProgress?> = downloadRepository.playlistProgress
+
+    /** Ids of songs saved on the device, to show how much of this playlist is offline. */
+    val downloadedIds: StateFlow<Set<String>> = downloadRepository.getDownloads()
+        .map { list -> list.map { it.songId }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    private val _downloadMessage = MutableStateFlow<String?>(null)
+    val downloadMessage: StateFlow<String?> = _downloadMessage.asStateFlow()
+
+    /** Queues every song of the playlist that isn't downloaded yet, in playlist order. */
+    fun downloadPlaylist() {
+        val current = _playlist.value ?: return
+        val songs = current.songs.map { it.toSong() }
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            val result = downloadRepository.enqueue(songs, playlistName = current.name)
+            _downloadMessage.value = when {
+                result.queued == 0 -> "All ${songs.size} songs are already downloaded"
+                result.alreadyDownloaded > 0 -> "Downloading ${result.queued} songs · ${result.alreadyDownloaded} already downloaded"
+                else -> "Downloading ${result.queued} songs"
+            }
+        }
+    }
+
+    fun cancelDownload() = downloadRepository.cancelAll()
+
+    fun retryFailedDownloads() {
+        viewModelScope.launch { downloadRepository.retryFailed() }
+    }
+
+    fun clearDownloadMessage() {
+        _downloadMessage.value = null
+    }
 
     private val _playlist = MutableStateFlow<Playlist?>(null)
     val playlist: StateFlow<Playlist?> = _playlist.asStateFlow()

@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -68,8 +70,21 @@ fun PlaylistDetailScreen(
 
     val songs = playlist?.songs ?: emptyList()
     val isOwned = playlist?.ownerId == currentUserId
+    val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+    val downloadMessage by viewModel.downloadMessage.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(downloadMessage) {
+        downloadMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearDownloadMessage()
+        }
+    }
+    // Only show the batch that belongs to this playlist.
+    val batch = downloadProgress?.takeIf { it.playlistName == playlist?.name }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -143,8 +158,22 @@ fun PlaylistDetailScreen(
                         Toast.makeText(context, "Playlist imported to library! 🍉", Toast.LENGTH_SHORT).show()
                     },
                     onPlayAllClick = onPlayAllClick,
-                    onShuffleClick = onShuffleClick
+                    onShuffleClick = onShuffleClick,
+                    allDownloaded = songs.isNotEmpty() && songs.all { it.songId in downloadedIds },
+                    isDownloading = batch != null && !batch.isFinished,
+                    onDownloadClick = { viewModel.downloadPlaylist() }
                 )
+            }
+
+            // ── Playlist download progress ────────────────────────
+            if (batch != null) {
+                item {
+                    PlaylistDownloadCard(
+                        progress = batch,
+                        onCancel = { viewModel.cancelDownload() },
+                        onRetry = { viewModel.retryFailedDownloads() }
+                    )
+                }
             }
 
             // ── Songs list label ──────────────────────────────────
@@ -250,7 +279,10 @@ private fun PlaylistCoverHeader(
     isOwned: Boolean,
     onImportClick: () -> Unit,
     onPlayAllClick: (List<Song>) -> Unit,
-    onShuffleClick: (List<Song>) -> Unit
+    onShuffleClick: (List<Song>) -> Unit,
+    allDownloaded: Boolean,
+    isDownloading: Boolean,
+    onDownloadClick: () -> Unit
 ) {
     val headerHeight = if (isLandscape()) 180.dp else 260.dp
     Box(
@@ -382,6 +414,26 @@ private fun PlaylistCoverHeader(
                 .padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Download the whole playlist
+            OutlinedIconButton(
+                onClick = onDownloadClick,
+                modifier = Modifier.size(48.dp),
+                enabled = songs.isNotEmpty() && !isDownloading,
+                border = ButtonDefaults.outlinedButtonBorder.copy(
+                    brush = androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.6f))
+                )
+            ) {
+                if (isDownloading) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                } else {
+                    Icon(
+                        if (allDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                        contentDescription = if (allDownloaded) "Playlist downloaded" else "Download playlist",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
             // Shuffle
             OutlinedIconButton(
                 onClick = {
@@ -421,7 +473,7 @@ private fun PlaylistCoverHeader(
     }
 }
 
-private fun PlaylistSong.toSong(): Song = Song(
+internal fun PlaylistSong.toSong(): Song = Song(
     id = songId,
     title = title,
     artistId = "",
@@ -518,4 +570,69 @@ private fun PlaylistSongItem(
         modifier = Modifier.padding(start = (36 + 12 + 52 + 12 + 8).dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     )
+}
+
+/** "Downloading: <playlist>" with totals, the current song and cancel / retry actions. */
+@Composable
+private fun PlaylistDownloadCard(
+    progress: com.watermelon.domain.model.PlaylistDownloadProgress,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val done = progress.alreadyDownloaded + progress.completed
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = adaptiveHorizontalPadding(), vertical = WatermelonSpacing.sm),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                when {
+                    progress.cancelled -> "Download stopped"
+                    progress.isFinished -> "Download finished"
+                    else -> "Downloading: ${progress.playlistName}"
+                },
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+            )
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = { if (progress.total > 0) done.toFloat() / progress.total else 0f },
+                color = WatermelonRed,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(50))
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Total ${progress.total} · Already downloaded ${progress.alreadyDownloaded} · Completed ${progress.completed} · Remaining ${progress.remaining}" +
+                    if (progress.failed > 0) " · Failed ${progress.failed}" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            progress.currentTitle?.let { title ->
+                Spacer(Modifier.height(6.dp))
+                val pct = progress.currentProgress?.let { " · ${(it * 100).toInt()}%" } ?: ""
+                Text(
+                    "Now: $title$pct",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!progress.isFinished || progress.failed > 0) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!progress.isFinished) {
+                        TextButton(onClick = onCancel) { Text("Cancel") }
+                    }
+                    if (progress.failed > 0 && progress.isFinished) {
+                        TextButton(onClick = onRetry) { Text("Retry ${progress.failed} failed") }
+                    }
+                }
+            }
+        }
+    }
 }

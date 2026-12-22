@@ -122,7 +122,7 @@ class StreamingRepositoryImpl @Inject constructor(
             .setMediaMetadata(metadata)
             .apply {
                 if (!cacheKey.isNullOrBlank() && audioCache.cache != null) {
-                    setCustomCacheKey(com.watermelon.data.di.AudioCache.keyFor(cacheKey))
+                    setCustomCacheKey(com.watermelon.data.di.AudioCache.keyFor(cacheKey, url))
                 }
             }
             .build()
@@ -151,7 +151,7 @@ class StreamingRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) {
             val dataSpec = DataSpec.Builder()
                 .setUri(url)
-                .setKey(com.watermelon.data.di.AudioCache.keyFor(cacheKey))
+                .setKey(com.watermelon.data.di.AudioCache.keyFor(cacheKey, url))
                 .setLength(PRELOAD_BYTES)
                 .build()
             val writer = CacheWriter(factory.createDataSource(), dataSpec, null, null)

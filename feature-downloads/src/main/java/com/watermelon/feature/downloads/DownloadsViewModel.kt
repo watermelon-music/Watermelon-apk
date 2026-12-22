@@ -45,10 +45,6 @@ class DownloadsViewModel @Inject constructor(
             downloadRepository.deleteDownload(id)
         }
     }
-
-    fun playTrack(filePath: String) {
-        // TODO: wire with player to play local file
-    }
 }
 
 private fun DownloadedSong.toUiModel(): DownloadedTrack = DownloadedTrack(

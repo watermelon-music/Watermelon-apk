@@ -130,6 +130,28 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** Makes a new playlist named [name] holding the song being added (5 created + Blends max). */
+    fun createPlaylistWithSelectedSong(name: String) {
+        val song = _selectedSong.value ?: return
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val created = _playlists.value.count { it.source.countsTowardLimit }
+        if (created >= com.watermelon.domain.model.PlaylistSource.CREATED_LIMIT) {
+            _addToPlaylistMessage.value = "You can create up to ${com.watermelon.domain.model.PlaylistSource.CREATED_LIMIT} playlists. Imports are unlimited."
+            return
+        }
+        viewModelScope.launch {
+            val result = playlistRepository.createPlaylist(trimmed, null, coverUrl = song.coverUrl)
+                .mapCatching { playlist -> playlistRepository.addSongToPlaylist(playlist.id, song).getOrThrow(); playlist }
+            _addToPlaylistMessage.value = result.fold(
+                onSuccess = { "Added to new playlist \"${it.name}\"" },
+                onFailure = { it.message ?: "Couldn't create the playlist" }
+            )
+            _showAddToPlaylistSheet.value = false
+            _selectedSong.value = null
+        }
+    }
+
     fun clearAddToPlaylistMessage() {
         _addToPlaylistMessage.value = null
     }

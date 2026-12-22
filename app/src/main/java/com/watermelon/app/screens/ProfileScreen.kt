@@ -291,9 +291,6 @@ private fun ProfileHero(user: User?, stats: ProfileStats?, isLoading: Boolean, o
                     modifier = Modifier.size(96.dp).clip(CircleShape),
                     contentScale = ContentScale.Crop
                 )
-                if (com.watermelon.core.designsystem.component.rememberHolidaySeason()) {
-                    com.watermelon.core.designsystem.component.SnowfallOverlay(Modifier.size(96.dp).clip(CircleShape))
-                }
             }
             Box(
                 modifier = Modifier
@@ -306,15 +303,6 @@ private fun ProfileHero(user: User?, stats: ProfileStats?, isLoading: Boolean, o
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.PhotoCamera, contentDescription = "Change photo", modifier = Modifier.size(16.dp), tint = Color.White)
-            }
-            if (com.watermelon.core.designsystem.component.rememberHolidaySeason()) {
-                // On the ring's top-right, not over the photo.
-                com.watermelon.core.designsystem.component.ChristmasHat(
-                    size = 56.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 18.dp, y = (-20).dp)
-                )
             }
         }
         

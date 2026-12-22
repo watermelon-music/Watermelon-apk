@@ -24,8 +24,14 @@ object AudioCache {
     const val MAX_BYTES = 50L * 1024 * 1024
     private const val DIR_NAME = "audio_cache"
 
-    /** Cache key for a song: stable across the ever-changing stream URLs. */
-    fun keyFor(songId: String): String = "song:$songId"
+    /**
+     * Cache key for a song: stable across the ever-changing stream URLs, but separate per
+     * audio format (itag), so bytes from two qualities are never mixed in one cached file.
+     */
+    fun keyFor(songId: String, url: String? = null): String {
+        val itag = url?.let { runCatching { Uri.parse(it).getQueryParameter("itag") }.getOrNull() }
+        return if (itag.isNullOrBlank()) "song:$songId" else "song:$songId:$itag"
+    }
 
     /** Returns the cache, or null if it can't be opened (the app then streams without caching). */
     fun create(context: Context): Cache? {

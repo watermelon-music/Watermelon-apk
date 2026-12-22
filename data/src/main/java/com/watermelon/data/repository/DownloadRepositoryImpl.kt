@@ -252,7 +252,7 @@ class DownloadRepositoryImpl @Inject constructor(
                         val spec = DataSpec.Builder()
                             .setUri(url)
                             .setPosition(written)
-                            .setKey(AudioCache.keyFor(songId))
+                            .setKey(AudioCache.keyFor(songId, url))
                             .build()
                         val length = source.open(spec)
                         if (total == C.LENGTH_UNSET.toLong() && length != C.LENGTH_UNSET.toLong()) total = written + length

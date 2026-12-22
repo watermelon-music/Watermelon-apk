@@ -149,11 +149,33 @@ fun HomeScreen(
                         }
                     )
                 }
-                ListItem(
-                    headlineContent = { Text("Create New Playlist", color = WatermelonRed) },
-                    leadingContent = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = WatermelonRed) },
-                    modifier = Modifier.clickable { /* TODO */ }
-                )
+                var naming by remember { mutableStateOf(false) }
+                var newName by remember { mutableStateOf("") }
+                if (!naming) {
+                    ListItem(
+                        headlineContent = { Text("Create New Playlist", color = WatermelonRed) },
+                        leadingContent = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = WatermelonRed) },
+                        modifier = Modifier.clickable { naming = true }
+                    )
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = newName,
+                            onValueChange = { newName = it.take(60) },
+                            label = { Text("Playlist name") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(
+                            onClick = { viewModel.createPlaylistWithSelectedSong(newName) },
+                            enabled = newName.isNotBlank()
+                        ) { Text("Create") }
+                    }
+                }
             }
         }
     }
@@ -218,20 +240,6 @@ fun HomeScreenContent(
                                     .size(36.dp)
                                     .clip(CircleShape),
                                 contentScale = ContentScale.Crop
-                            )
-                            if (com.watermelon.core.designsystem.component.rememberHolidaySeason()) {
-                                com.watermelon.core.designsystem.component.SnowfallOverlay(
-                                    Modifier.size(36.dp).clip(CircleShape),
-                                    flakes = 8
-                                )
-                            }
-                        }
-                        if (com.watermelon.core.designsystem.component.rememberHolidaySeason()) {
-                            com.watermelon.core.designsystem.component.ChristmasHat(
-                                size = 22.dp,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 4.dp, y = (-4).dp)
                             )
                         }
                         }

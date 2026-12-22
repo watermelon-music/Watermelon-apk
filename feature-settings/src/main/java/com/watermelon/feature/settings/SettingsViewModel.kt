@@ -21,8 +21,13 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val cachedSongDao: CachedSongDao,
-    private val autoplayEngine: AutoplayEngine
+    private val autoplayEngine: AutoplayEngine,
+    private val qualitySettings: com.watermelon.data.settings.StreamQualitySettings
 ) : ViewModel() {
+
+    val streamQuality: StateFlow<com.watermelon.domain.model.StreamQuality> = qualitySettings.quality
+
+    fun setStreamQuality(quality: com.watermelon.domain.model.StreamQuality) = qualitySettings.set(quality)
 
     val user: StateFlow<User?> = authRepository.getCurrentUser()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -65,6 +66,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showThemeDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
+    var showQualityDialog by rememberSaveable { mutableStateOf(false) }
+    val streamQuality by viewModel.streamQuality.collectAsStateWithLifecycle()
 
     val plan = user?.plan ?: SubscriptionPlan.FREE
 
@@ -114,6 +117,12 @@ fun SettingsScreen(
                 title = "Premium",
                 subtitle = if (plan != com.watermelon.domain.model.SubscriptionPlan.FREE) "Active" else "Coming soon",
                 onClick = onNavigateToPremium
+            )
+            SettingsItem(
+                icon = Icons.Default.GraphicEq,
+                title = "Streaming quality",
+                subtitle = "${streamQuality.label} · ${streamQuality.description}",
+                onClick = { showQualityDialog = true }
             )
             // Autoplay is now permanently enabled and hidden from settings
             SettingsItem(
@@ -224,6 +233,48 @@ fun SettingsScreen(
                 showThemeDialog = false
                 onNavigateToPremium()
             }
+        )
+    }
+
+    if (showQualityDialog) {
+        AlertDialog(
+            onDismissRequest = { showQualityDialog = false },
+            title = { Text("Streaming quality") },
+            text = {
+                Column {
+                    com.watermelon.domain.model.StreamQuality.entries.forEach { q ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    viewModel.setStreamQuality(q)
+                                    showQualityDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = q == streamQuality, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(q.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    q.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Applies from the next song. Downloads use the same quality.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showQualityDialog = false }) { Text("Close") } }
         )
     }
 

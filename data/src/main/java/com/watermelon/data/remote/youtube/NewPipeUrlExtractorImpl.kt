@@ -23,7 +23,8 @@ import kotlinx.coroutines.sync.withLock
 @Singleton
 class NewPipeUrlExtractorImpl @Inject constructor(
     private val initializer: NewPipeInitializer,
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val qualitySettings: com.watermelon.data.settings.StreamQualitySettings
 ) : UrlExtractorRepository {
 
     private val youtube by lazy { org.schabi.newpipe.extractor.ServiceList.YouTube }
@@ -53,7 +54,7 @@ class NewPipeUrlExtractorImpl @Inject constructor(
             searchMatches[sourceUrl.removePrefix(PlaylistLinks.YT_SEARCH_PREFIX)] ?: return
         } else sourceUrl
         val videoId = extractVideoId(resolved) ?: return
-        urlCache.remove(videoId)
+        urlCache.keys.removeIf { it.substringBefore('#') == videoId }
         Timber.i("Invalidated cache for $videoId")
     }
 
@@ -108,8 +109,11 @@ class NewPipeUrlExtractorImpl @Inject constructor(
             ?: return@withContext Result.failure(
                 IllegalStateException("Could not extract video ID from $sourceUrl")
             )
+        val quality = qualitySettings.effective()
+        // Cached per quality, so changing the setting takes effect on the next song.
+        val cacheKey = "$videoId#${quality.name}"
 
-        val cached = getCachedUrl(videoId)
+        val cached = getCachedUrl(cacheKey)
         if (cached != null) {
             Timber.i("Audio URL from cache: $cached")
             return@withContext Result.success(cached)
@@ -118,8 +122,8 @@ class NewPipeUrlExtractorImpl @Inject constructor(
         // 1. NewPipeExtractor — pure Kotlin/Java, typically ~1s.
         runCatching {
             val started = System.currentTimeMillis()
-            val url = fetchNewPipeAudioUrl(sourceUrl)
-            putCachedUrl(videoId, url)
+            val url = fetchNewPipeAudioUrl(sourceUrl, quality)
+            putCachedUrl(cacheKey, url)
             Timber.i("Audio URL from NewPipe in ${System.currentTimeMillis() - started}ms")
             return@withContext Result.success(url)
         }.onFailure { e ->
@@ -132,7 +136,7 @@ class NewPipeUrlExtractorImpl @Inject constructor(
             val started = System.currentTimeMillis()
             val ytDlpUrl = fetchYtDlpAudioUrl(sourceUrl)
                 ?: throw IllegalStateException("yt-dlp returned no audio URL")
-            putCachedUrl(videoId, ytDlpUrl)
+            putCachedUrl(cacheKey, ytDlpUrl)
             Timber.i("Audio URL from yt-dlp in ${System.currentTimeMillis() - started}ms")
             return@withContext Result.success(ytDlpUrl)
         }.onFailure { e ->
@@ -159,18 +163,14 @@ class NewPipeUrlExtractorImpl @Inject constructor(
         return url
     }
 
-    private fun fetchNewPipeAudioUrl(sourceUrl: String): String {
+    private fun fetchNewPipeAudioUrl(sourceUrl: String, quality: com.watermelon.domain.model.StreamQuality): String {
         val info = StreamInfo.getInfo(youtube, sourceUrl)
         extractVideoId(sourceUrl)?.let { StreamInfoCache.put(it, info) }
         val streams = info.audioStreams
             .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && !it.content.isNullOrBlank() }
-        // Prefer <=160 kbps (smaller = faster start, safe on low-end decoders), then m4a for compatibility.
-        val best = streams
-            .filter { it.averageBitrate in 1..160_000 }
-            .sortedWith(compareByDescending<AudioStream> { it.averageBitrate }.thenBy { if (it.format == MediaFormat.M4A) 0 else 1 })
-            .firstOrNull()
-            ?: streams.firstOrNull()
+        val best = com.watermelon.data.settings.StreamQualitySettings.pick(streams, quality)
             ?: throw IllegalStateException("No progressive audio stream available")
+        Timber.i("Stream quality $quality -> itag ${best.itag} ${best.averageBitrate} kbps ${best.format}")
         return best.content
     }
 

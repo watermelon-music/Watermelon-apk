@@ -584,18 +584,35 @@ class PlaylistRepositoryImpl @Inject constructor(
         }.onFailure { Timber.e(it, "fetchPlaylistSongs failed") }
     }
 
-    override suspend fun importFromLink(link: String): Result<Playlist> = withContext(Dispatchers.IO) {
+    override suspend fun importFromLink(link: String): Result<Pair<Playlist, Int>> = withContext(Dispatchers.IO) {
         runCatching {
             val imported = linkImporter.import(link).getOrThrow()
             val playlist = createPlaylist(
                 imported.name, imported.description, imported.coverUrl, imported.source, imported.sourceUrl
             ).getOrThrow()
+            if (imported.songs.isEmpty()) {
+                deletePlaylist(playlist.id)
+                throw IllegalStateException("No songs found: everything in this playlist is videos, podcasts or clips, not music.")
+            }
             addSongsToPlaylist(playlist.id, imported.songs).onFailure {
                 deletePlaylist(playlist.id) // don't leave an empty playlist behind
                 throw IllegalStateException("Couldn't save the imported songs. Please try again.", it)
             }
-            getPlaylistById(playlist.id).getOrThrow()
+            getPlaylistById(playlist.id).getOrThrow() to imported.skippedNonMusic
         }.onFailure { Timber.e(it, "importFromLink failed") }
+    }
+
+    override suspend fun removeNonMusic(playlistId: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val playlist = getPlaylistById(playlistId).getOrThrow()
+            // Playlist songs don't store a duration, so this goes by title only.
+            val nonMusic = playlist.songs.filter { !com.watermelon.domain.importer.MusicFilter.isMusic(it.title) }
+            var removed = 0
+            nonMusic.forEach { song ->
+                if (removeSongFromPlaylist(playlistId, song.songId).isSuccess) removed++
+            }
+            removed
+        }.onFailure { Timber.e(it, "removeNonMusic failed") }
     }
 
     private fun isMusicPlaylist(name: String?, uploader: String?): Boolean {

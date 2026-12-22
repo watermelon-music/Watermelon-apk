@@ -34,7 +34,9 @@ data class ImportedPlaylist(
     val coverUrl: String?,
     val songs: List<Song>,
     val source: PlaylistSource,
-    val sourceUrl: String
+    val sourceUrl: String,
+    /** Podcasts, trailers, vlogs, shorts, long mixes… left out because they aren't songs. */
+    val skippedNonMusic: Int = 0
 )
 
 /**
@@ -83,6 +85,7 @@ class PlaylistLinkImporter @Inject constructor(
             coverUrl = info.second.firstOrNull()?.coverUrl,
             songs = info.second,
             source = source,
+            skippedNonMusic = info.third,
             sourceUrl = if (isMusic) "https://music.youtube.com/playlist?list=$listId" else "https://www.youtube.com/playlist?list=$listId"
         )
     }
@@ -90,7 +93,8 @@ class PlaylistLinkImporter @Inject constructor(
     /** Fetches every page of a YouTube playlist (up to [MAX_SONGS]), not just the first ~100. */
     fun fetchYouTubeSongs(playlistUrl: String): List<Song> = fetchYouTubeInfo(playlistUrl).second
 
-    private fun fetchYouTubeInfo(playlistUrl: String): Pair<PlaylistInfo, List<Song>> {
+    /** The playlist, its songs, and how many non-music items were left out. */
+    private fun fetchYouTubeInfo(playlistUrl: String): Triple<PlaylistInfo, List<Song>, Int> {
         initializer.ensureInitialized()
         val youtube = ServiceList.YouTube
         val info = PlaylistInfo.getInfo(youtube, playlistUrl)
@@ -101,11 +105,14 @@ class PlaylistLinkImporter @Inject constructor(
             items += page.items
             next = page.nextPage
         }
-        val songs = items.filterIsInstance<StreamInfoItem>()
+        val all = items.filterIsInstance<StreamInfoItem>()
             .mapNotNull { it.toSong() }
             .distinctBy { it.id }
-            .take(MAX_SONGS)
-        return info to songs
+        val songs = all.filter { com.watermelon.domain.importer.MusicFilter.isMusic(it.title, it.durationMs) }
+        if (all.size != songs.size) {
+            timber.log.Timber.i("Import: skipped ${all.size - songs.size} of ${all.size} items that aren't songs")
+        }
+        return Triple(info, songs.take(MAX_SONGS), all.size - songs.size)
     }
 
     private fun StreamInfoItem.toSong(): Song? {
@@ -144,7 +151,10 @@ class PlaylistLinkImporter @Inject constructor(
             "track" -> listOf(entity)
             else -> (entity["trackList"] as? JsonArray).orEmpty().map { it.jsonObject }
         }
-        val songs = tracks.mapNotNull { t ->
+        // Spotify playlists can hold podcast episodes; only tracks are music.
+        val musicTracks = tracks.filter { t -> t.string("uri")?.contains(":episode:") != true }
+        val skipped = tracks.size - musicTracks.size
+        val songs = musicTracks.mapNotNull { t ->
             val trackId = t.string("uri")?.substringAfterLast(':') ?: t.string("id") ?: return@mapNotNull null
             val title = t.string("title") ?: t.string("name") ?: return@mapNotNull null
             val artist = (t.string("subtitle")
@@ -175,7 +185,8 @@ class PlaylistLinkImporter @Inject constructor(
             coverUrl = cover,
             songs = withArt,
             source = PlaylistSource.SPOTIFY,
-            sourceUrl = ""
+            sourceUrl = "",
+            skippedNonMusic = skipped
         )
     }
 

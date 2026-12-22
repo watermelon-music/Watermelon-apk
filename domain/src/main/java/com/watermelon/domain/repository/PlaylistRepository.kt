@@ -22,8 +22,13 @@ interface PlaylistRepository {
     suspend fun addSongToPlaylist(playlistId: String, song: Song): Result<Unit>
     /** Adds many songs in one request (skipping ones already present); returns how many were added. */
     suspend fun addSongsToPlaylist(playlistId: String, songs: List<Song>): Result<Int>
-    /** Imports a YouTube / YouTube Music / Spotify playlist, album or track link as a new playlist. */
-    suspend fun importFromLink(link: String): Result<Playlist>
+    /**
+     * Imports a YouTube / YouTube Music / Spotify playlist, album or track link as a new playlist.
+     * Items that aren't songs are left out; the second value is how many.
+     */
+    suspend fun importFromLink(link: String): Result<Pair<Playlist, Int>>
+    /** Removes songs that aren't music (see MusicFilter) from a playlist; returns how many. */
+    suspend fun removeNonMusic(playlistId: String): Result<Int>
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit>
     suspend fun deletePlaylist(playlistId: String): Result<Unit>
     suspend fun sharePlaylist(playlistId: String): Result<String>

@@ -54,6 +54,19 @@ class PlaylistDetailViewModel @Inject constructor(
 
     fun cancelDownload() = downloadRepository.cancelAll()
 
+    /** Removes podcasts, trailers, vlogs and other non-songs from this (owned) playlist. */
+    fun removeNonMusic() {
+        val id = _playlist.value?.id ?: return
+        viewModelScope.launch {
+            playlistRepository.removeNonMusic(id)
+                .onSuccess { n ->
+                    _downloadMessage.value = if (n == 1) "Removed 1 video that isn't a song" else "Removed $n videos that aren't songs"
+                    loadPlaylist(id)
+                }
+                .onFailure { _downloadMessage.value = "Couldn't clean up this playlist. Try again." }
+        }
+    }
+
     fun retryFailedDownloads() {
         viewModelScope.launch { downloadRepository.retryFailed() }
     }

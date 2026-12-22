@@ -204,8 +204,9 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             _isImporting.value = true
             playlistRepository.importFromLink(link)
-                .onSuccess { playlist ->
-                    _createMessage.value = "Imported ${playlist.songs.size} songs into \"${playlist.name}\""
+                .onSuccess { (playlist, skipped) ->
+                    _createMessage.value = "Imported ${playlist.songs.size} songs into \"${playlist.name}\"" +
+                        if (skipped > 0) " · skipped $skipped that aren't music" else ""
                     onImported(playlist)
                 }
                 .onFailure { e ->

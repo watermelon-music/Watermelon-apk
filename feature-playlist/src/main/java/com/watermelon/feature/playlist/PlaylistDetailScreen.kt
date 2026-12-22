@@ -165,6 +165,29 @@ fun PlaylistDetailScreen(
                 )
             }
 
+            // ── Non-music items (podcasts, trailers, vlogs…) in an owned playlist ──
+            val nonMusic = songs.filter { !com.watermelon.domain.importer.MusicFilter.isMusic(it.title) }
+            if (isOwned && nonMusic.isNotEmpty()) {
+                item(key = "non_music") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = adaptiveHorizontalPadding(), vertical = WatermelonSpacing.sm),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (nonMusic.size == 1) "1 item here isn't a song" else "${nonMusic.size} items here aren't songs",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { viewModel.removeNonMusic() }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+
             // ── Playlist download progress ────────────────────────
             if (batch != null) {
                 item {

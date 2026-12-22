@@ -56,6 +56,7 @@ object AdFree {
     fun onVideoRewarded(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val watched = _videosWatched.value + 1
+        android.util.Log.i("AdFree", "video rewarded: $watched of $VIDEOS_REQUIRED")
         if (watched >= VIDEOS_REQUIRED) {
             val start = maxOf(System.currentTimeMillis(), _until.value)
             val newUntil = start + PASS_DURATION_MS

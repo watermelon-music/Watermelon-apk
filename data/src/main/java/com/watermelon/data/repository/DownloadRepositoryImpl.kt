@@ -189,10 +189,10 @@ class DownloadRepositoryImpl @Inject constructor(
         var lastNotified = -1
         try {
             val sourceUrl = song.audioUrl?.takeIf { it.isNotBlank() } ?: "https://www.youtube.com/watch?v=${song.id}"
-            val directUrl = urlExtractor.extractAudioUrl(sourceUrl).getOrThrow()
+            var directUrl = urlExtractor.extractAudioUrl(sourceUrl).getOrThrow()
             val dir = File(context.filesDir, "downloads").apply { mkdirs() }
             val part = File(dir, "${song.id}.part")
-            fetchToFile(directUrl, song.id, part) { progress ->
+            val onProgress: (Float?) -> Unit = { progress ->
                 setState(song.id, SongDownloadState.Downloading(progress))
                 if (inBatch) _playlistProgress.update { it?.copy(currentProgress = progress) }
                 val pct = ((progress ?: 0f) * 100).toInt()
@@ -200,6 +200,15 @@ class DownloadRepositoryImpl @Inject constructor(
                     lastNotified = pct
                     notifyProgress(song.title, progress)
                 }
+            }
+            try {
+                fetchToFile(directUrl, song.id, part, onProgress)
+            } catch (e: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                // Stream links expire; a 403/410 means "get a fresh link", so try once more.
+                if (e.responseCode != 403 && e.responseCode != 410) throw e
+                urlExtractor.invalidateCache(sourceUrl)
+                directUrl = urlExtractor.extractAudioUrl(sourceUrl).getOrThrow()
+                fetchToFile(directUrl, song.id, part, onProgress)
             }
             val dest = File(dir, "${song.id}.${extensionFor(directUrl)}")
             dest.delete()
@@ -258,7 +267,7 @@ class DownloadRepositoryImpl @Inject constructor(
                         if (total > 0 && written < total) throw IOException("Connection closed at $written of $total bytes")
                         return@withContext
                     } catch (e: IOException) {
-                        if (++attempt >= MAX_ATTEMPTS) throw e
+                        if (e is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException || ++attempt >= MAX_ATTEMPTS) throw e
                         Timber.w(e, "Download interrupted at $written bytes, retrying ($attempt)")
                         delay(1000L * attempt)
                     } finally {

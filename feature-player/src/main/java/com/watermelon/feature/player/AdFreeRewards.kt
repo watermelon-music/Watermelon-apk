@@ -108,6 +108,13 @@ fun AdFreeSheet(
     var loadFailed by remember { mutableStateOf(false) }
     var loadAttempt by remember { mutableStateOf(0) }
 
+    // Opted-in videos play with sound (AdMob applies this when an ad loads); other ads in the
+    // app go back to muted once the sheet closes.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        MobileAds.setAppMuted(false)
+        onDispose { MobileAds.setAppMuted(true) }
+    }
+
     // Load the next video whenever none is ready.
     LaunchedEffect(ad, loadAttempt, active) {
         if (ad != null || active) return@LaunchedEffect
@@ -161,7 +168,7 @@ fun AdFreeSheet(
                             Modifier
                                 .size(width = 44.dp, height = 6.dp)
                                 .clip(CircleShape)
-                                .background(if (i < watched) WatermelonRed else MaterialTheme.colorScheme.surfaceVariant)
+                                .background(if (i < watched) WatermelonRed else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))
                         )
                     }
                 }
@@ -179,20 +186,19 @@ fun AdFreeSheet(
                         val wasPlaying = pauseMusic()
                         ready.fullScreenContentCallback = object : FullScreenContentCallback() {
                             override fun onAdDismissedFullScreenContent() {
-                                MobileAds.setAppMuted(true)
                                 ad = null
                                 if (wasPlaying) resumeMusic()
                             }
 
                             override fun onAdFailedToShowFullScreenContent(error: AdError) {
-                                MobileAds.setAppMuted(true)
                                 ad = null
                                 if (wasPlaying) resumeMusic()
                             }
                         }
-                        // Opted-in videos play with sound; other ads in the app stay muted.
-                        MobileAds.setAppMuted(false)
-                        ready.show(activity) { AdFree.onVideoRewarded(context) }
+                        ready.show(activity) { reward ->
+                            Timber.i("Rewarded video earned: ${reward.amount} ${reward.type}")
+                            AdFree.onVideoRewarded(context)
+                        }
                     },
                     enabled = ad != null || loadFailed,
                     colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),

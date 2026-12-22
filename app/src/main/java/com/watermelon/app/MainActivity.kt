@@ -96,6 +96,13 @@ class MainActivity : ComponentActivity() {
 
     private val premiumViewModel: PremiumViewModel by viewModels()
     private var pendingDeepLink by mutableStateOf<android.net.Uri?>(null)
+    /** An audio file opened with "Open with Watermelon". */
+    private var pendingAudioFile by mutableStateOf<android.net.Uri?>(null)
+    /** A Google Assistant "play …" request; "" means "play music" with no title. */
+    private var pendingVoiceQuery by mutableStateOf<String?>(null)
+
+    @Inject
+    lateinit var musicCatalogRepository: com.watermelon.domain.repository.MusicCatalogRepository
     private var pendingShareImport by mutableStateOf(false)
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -183,8 +190,7 @@ class MainActivity : ComponentActivity() {
         } else {
             Routes.LOGIN
         }
-        pendingDeepLink = intent?.data
-        handleShareIntent(intent)
+        routeIntent(intent)
 
         setContent {
             val context = LocalContext.current
@@ -258,6 +264,41 @@ class MainActivity : ComponentActivity() {
                             navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
                             pendingShareImport = false
                         }
+                    }
+
+                    LaunchedEffect(pendingAudioFile) {
+                        // Clear the request only when done: changing the key would cancel this effect.
+                        pendingAudioFile?.let { uri ->
+                            val song = com.watermelon.app.media.OpenedAudioFile.toSong(activity, uri)
+                            if (song == null) {
+                                android.widget.Toast.makeText(activity, "Couldn't open this audio file", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                playerViewModel.setPlayingFrom("Your files")
+                                playerViewModel.playSong(song)
+                                navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                            }
+                            pendingAudioFile = null
+                        }
+                    }
+
+                    LaunchedEffect(pendingVoiceQuery) {
+                        val query = pendingVoiceQuery ?: return@LaunchedEffect
+                        if (query.isEmpty()) {
+                            // "Play music on Watermelon": carry on with what was playing.
+                            if (playerViewModel.uiState.value.currentSongId.isNotBlank()) playerViewModel.resume()
+                            else navController.navigate(Routes.HOME) { launchSingleTop = true }
+                            pendingVoiceQuery = null
+                            return@LaunchedEffect
+                        }
+                        android.widget.Toast.makeText(activity, "Finding \"$query\"…", android.widget.Toast.LENGTH_SHORT).show()
+                        val results = runCatching { musicCatalogRepository.searchOnDevice(query) }.getOrDefault(emptyList())
+                        if (results.isEmpty()) {
+                            android.widget.Toast.makeText(activity, "No songs found for \"$query\"", android.widget.Toast.LENGTH_LONG).show()
+                        } else {
+                            playerViewModel.playQueue(results, 0)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                        }
+                        pendingVoiceQuery = null
                     }
 
                     LaunchedEffect(pendingDeepLink) {
@@ -445,12 +486,32 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        pendingDeepLink = intent?.data
-        handleShareIntent(intent)
+        routeIntent(intent)
         handlePaymentIntent(intent)
     }
 
     /** "Share → Watermelon" from the YouTube / Spotify app opens the Library import dialog. */
+    /** Sends each incoming intent to the right handler. */
+    private fun routeIntent(intent: Intent?) {
+        when {
+            intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ->
+                pendingVoiceQuery = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty().trim()
+            intent?.action == Intent.ACTION_VIEW && intent.isAudioFile() ->
+                pendingAudioFile = intent.data
+            else -> {
+                pendingDeepLink = intent?.data
+                handleShareIntent(intent)
+            }
+        }
+    }
+
+    private fun Intent.isAudioFile(): Boolean {
+        val uri = data ?: return false
+        if (uri.scheme != "content" && uri.scheme != "file") return false
+        val mime = type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+        return mime?.startsWith("audio/") == true
+    }
+
     private fun handleShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()

@@ -81,6 +81,7 @@ fun PlayerScreen(
 ) {
     var showAdFreeSheet by remember { mutableStateOf(false) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isOpenedFile = state.currentSongId.startsWith(com.watermelon.domain.model.Song.OPENED_FILE_PREFIX)
     val haptic = LocalHapticFeedback.current
 
     val isPlaying = state.isPlaying
@@ -334,7 +335,8 @@ fun PlayerScreen(
                     )
                 }
 
-                    IconButton(onClick = { viewModel.toggleFavorite() }) {
+                    // Files opened from the phone stay private: no favourites, playlists or downloads.
+                    if (!isOpenedFile) IconButton(onClick = { viewModel.toggleFavorite() }) {
                         Icon(
                             imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                             contentDescription = if (state.isFavorite) "Remove from favorites" else "Add to favorites",
@@ -499,7 +501,7 @@ fun PlayerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    if (!state.isRadioStream) {
+                    if (!state.isRadioStream && !isOpenedFile) {
                         PlayerAction(
                             icon = Icons.AutoMirrored.Filled.PlaylistAdd,
                             label = "Add",

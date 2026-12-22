@@ -685,10 +685,20 @@ private fun BlendMembersCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = adaptiveHorizontalPadding(), vertical = WatermelonSpacing.sm),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
     ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .background(
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), Color.Transparent)
+                    )
+                )
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             BlendAvatars(info.myAvatarUrl, info.myName, info.partnerAvatarUrl, info.partnerName, size = 44.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -719,9 +729,20 @@ private fun BlendMembersCard(
             }
             if (info.blendId.isNotEmpty()) {
                 if (isRefreshing) {
-                    CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        Modifier.padding(horizontal = 12.dp).size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 } else {
-                    TextButton(onClick = onRefresh) { Text("Refresh") }
+                    FilledTonalButton(
+                        onClick = onRefresh,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp)
+                    ) { Text("Refresh", style = MaterialTheme.typography.labelLarge) }
                 }
             }
         }
@@ -748,10 +769,10 @@ private fun BlendAvatar(url: String?, name: String, size: androidx.compose.ui.un
     Box(
         modifier
             .size(size)
+            .border(2.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+            .padding(2.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-            .background(WatermelonRed.copy(alpha = 0.85f)),
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
         contentAlignment = Alignment.Center
     ) {
         Text(

@@ -70,6 +70,19 @@
                 <data android:scheme="https" android:host="watermelon-api-oxx2.onrender.com" android:pathPrefix="/playlist/" />
                 <data android:scheme="https" android:host="watermelon-api-oxx2.onrender.com" android:pathPrefix="/blend/" />
             </intent-filter>
+            <!-- "Open with Watermelon" for audio files. Android lets the user choose; we never force it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+            <!-- Google Assistant: "Play <song> on Watermelon" -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- Share a YouTube / Spotify playlist link to Watermelon to import it -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

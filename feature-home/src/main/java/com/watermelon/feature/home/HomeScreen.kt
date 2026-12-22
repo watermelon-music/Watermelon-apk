@@ -128,7 +128,10 @@ fun HomeScreen(
     if (showSheet) {
         ModalBottomSheet(
             onDismissRequest = viewModel::onDismissAddToPlaylist,
-            sheetState = sheetState
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -167,13 +170,21 @@ fun HomeScreen(
                             onValueChange = { newName = it.take(60) },
                             label = { Text("Playlist name") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = com.watermelon.core.designsystem.component.watermelonTextFieldColors(),
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(
+                        Spacer(Modifier.width(10.dp))
+                        Button(
                             onClick = { viewModel.createPlaylistWithSelectedSong(newName) },
-                            enabled = newName.isNotBlank()
-                        ) { Text("Create") }
+                            enabled = newName.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.height(56.dp)
+                        ) { Text("Create", fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }

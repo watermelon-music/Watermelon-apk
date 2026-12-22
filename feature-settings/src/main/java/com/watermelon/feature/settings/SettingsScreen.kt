@@ -239,25 +239,45 @@ fun SettingsScreen(
     if (showQualityDialog) {
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
-            title = { Text("Streaming quality") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
+            shape = com.watermelon.core.designsystem.component.WatermelonDialogShape,
+            tonalElevation = 0.dp,
+            title = { Text("Streaming quality", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)) },
             text = {
                 Column {
                     com.watermelon.domain.model.StreamQuality.entries.forEach { q ->
+                        val selected = q == streamQuality
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
                                 .clickable {
                                     viewModel.setStreamQuality(q)
                                     showQualityDialog = false
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = q == streamQuality, onClick = null)
+                            RadioButton(
+                                selected = selected,
+                                onClick = null,
+                                colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column {
-                                Text(q.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    q.label,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                )
                                 Text(
                                     q.description,
                                     style = MaterialTheme.typography.bodySmall,
@@ -274,7 +294,11 @@ fun SettingsScreen(
                     )
                 }
             },
-            confirmButton = { TextButton(onClick = { showQualityDialog = false }) { Text("Close") } }
+            confirmButton = {
+                TextButton(onClick = { showQualityDialog = false }) {
+                    Text("Close", color = MaterialTheme.colorScheme.primary)
+                }
+            }
         )
     }
 

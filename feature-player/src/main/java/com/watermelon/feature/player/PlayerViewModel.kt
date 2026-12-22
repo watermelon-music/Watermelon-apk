@@ -569,7 +569,7 @@ class PlayerViewModel @Inject constructor(
             val previousPosition = _uiState.value.positionMs
             val unsavedMs = previousPosition - lastDatabaseUpdatePositionMs
             val previousSong = internalQueue.find { it.id == previousId }
-            if (unsavedMs >= 1000L && previousSong != null) {
+            if (unsavedMs >= 1000L && previousSong != null && !previousSong.isOpenedFile) {
                 viewModelScope.launch {
                     runCatching {
                         userActionsRepository.recordRecentlyPlayed(
@@ -585,7 +585,8 @@ class PlayerViewModel @Inject constructor(
             currentPlayStartMs = System.currentTimeMillis()
         }
         viewModelScope.launch {
-            if (!isRecovery) {
+            // Opened files stay private and off the history (their read access is temporary).
+            if (!isRecovery && !song.isOpenedFile) {
                 runCatching { userActionsRepository.recordRecentlyPlayed(song, 0L) }
                 runCatching { transitionTracker.recordPlayStart(song) }
             }
@@ -746,7 +747,7 @@ class PlayerViewModel @Inject constructor(
         }
 
         val currentSong = internalQueue.getOrNull(currentIndex)
-        if (streamingRepository.isPlaying() && currentSong != null) {
+        if (streamingRepository.isPlaying() && currentSong != null && !currentSong.isOpenedFile) {
             val elapsedSinceLastUpdate = pos - lastDatabaseUpdatePositionMs
             if (elapsedSinceLastUpdate >= 10000L) { // 10 seconds
                 lastDatabaseUpdatePositionMs = pos

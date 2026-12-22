@@ -161,3 +161,17 @@ fun WatermelonEmptyState(
         }
     }
 }
+
+/** Rounded shape for app dialogs. */
+val WatermelonDialogShape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
+
+/** Text field colours that follow the app theme: theme accent when focused, quiet surface fill. */
+@Composable
+fun watermelonTextFieldColors() = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
+    cursorColor = MaterialTheme.colorScheme.primary,
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+)

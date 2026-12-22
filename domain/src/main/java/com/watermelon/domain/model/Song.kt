@@ -18,4 +18,11 @@ data class Song(
     val audioUrl: String?,
     val genre: String?,
     val releaseDate: String?
-) : Parcelable
+) : Parcelable {
+    /** Opened from the phone with "Open with Watermelon": readable only for now, never synced. */
+    val isOpenedFile: Boolean get() = id.startsWith(OPENED_FILE_PREFIX)
+
+    companion object {
+        const val OPENED_FILE_PREFIX = "openedfile:"
+    }
+}

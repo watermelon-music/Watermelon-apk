@@ -40,7 +40,7 @@ fun SearchAdItem(
     adUnitId: String,
     modifier: Modifier = Modifier
 ) {
-    if (isPremium) return
+    if (isPremium || com.watermelon.core.designsystem.ads.rememberAdFree()) return
 
     val context = LocalContext.current
     var loadedAd by remember { mutableStateOf<NativeAd?>(null) }

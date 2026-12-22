@@ -24,6 +24,9 @@ object AudioCache {
     const val MAX_BYTES = 50L * 1024 * 1024
     private const val DIR_NAME = "audio_cache"
 
+    /** Cache key for a song: stable across the ever-changing stream URLs. */
+    fun keyFor(songId: String): String = "song:$songId"
+
     /** Returns the cache, or null if it can't be opened (the app then streams without caching). */
     fun create(context: Context): Cache? {
         val dir = File(context.cacheDir, DIR_NAME)

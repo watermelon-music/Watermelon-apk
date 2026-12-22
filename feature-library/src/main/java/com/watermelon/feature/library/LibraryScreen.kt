@@ -83,7 +83,7 @@ fun LibraryScreen(
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val createMessage by viewModel.createMessage.collectAsStateWithLifecycle()
     val userPlan by viewModel.userPlan.collectAsStateWithLifecycle()
-    val isPremium = userPlan != com.watermelon.domain.model.SubscriptionPlan.FREE
+    val isPremium = userPlan != com.watermelon.domain.model.SubscriptionPlan.FREE || com.watermelon.core.designsystem.ads.rememberAdFree()
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPaywall by rememberSaveable { mutableStateOf(false) }

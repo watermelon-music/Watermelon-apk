@@ -289,7 +289,7 @@ class PlaybackService : MediaSessionService() {
         playbackTimerJob = serviceScope.launch {
             while (isActive) {
                 delay(1000)
-                if (AdManager.isPremium) {
+                if (AdManager.isPremium || com.watermelon.core.designsystem.ads.AdFree.isActive()) {
                     accumulatedPlaybackTimeMs = 0L
                     continue
                 }

@@ -32,7 +32,6 @@ class StreamingRepositoryImpl @Inject constructor(
     private companion object {
         /** ~30s of audio at 128 kbps — enough for the next song to start without waiting. */
         const val PRELOAD_BYTES = 512L * 1024
-        const val CACHE_KEY_PREFIX = "song:"
         const val EXTRA_SONG_ID = "watermelon.songId"
         const val EXTRA_SOURCE_URL = "watermelon.sourceUrl"
     }
@@ -85,7 +84,13 @@ class StreamingRepositoryImpl @Inject constructor(
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val detail = "${error.errorCodeName}: ${error.localizedMessage ?: "Playback error"}"
-            listeners.forEach { it.onPlaybackError(detail) }
+            val httpStatus = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()?.responseCode
+            val isNetwork = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            Timber.w(error, "Playback error at ${player.currentPosition}ms (http=$httpStatus, network=$isNetwork)")
+            listeners.forEach { it.onPlaybackError(detail, httpStatus, isNetwork) }
         }
     }
 
@@ -93,7 +98,15 @@ class StreamingRepositoryImpl @Inject constructor(
         player.addListener(listener)
     }
 
-    override fun play(url: String, title: String, artist: String, artworkUrl: String, cacheKey: String?, sourceUrl: String?) {
+    override fun play(
+        url: String,
+        title: String,
+        artist: String,
+        artworkUrl: String,
+        cacheKey: String?,
+        sourceUrl: String?,
+        startPositionMs: Long
+    ) {
         val metadata = MediaMetadata.Builder()
             .setTitle(title.takeIf { it.isNotBlank() })
             .setArtist(artist.takeIf { it.isNotBlank() })
@@ -109,7 +122,7 @@ class StreamingRepositoryImpl @Inject constructor(
             .setMediaMetadata(metadata)
             .apply {
                 if (!cacheKey.isNullOrBlank() && audioCache.cache != null) {
-                    setCustomCacheKey(CACHE_KEY_PREFIX + cacheKey)
+                    setCustomCacheKey(com.watermelon.data.di.AudioCache.keyFor(cacheKey))
                 }
             }
             .build()
@@ -118,9 +131,18 @@ class StreamingRepositoryImpl @Inject constructor(
             player.stop()
             player.clearMediaItems()
         }
-        player.setMediaItem(mediaItem)
+        player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         player.prepare()
         player.play()
+    }
+
+    override fun recover(): Boolean {
+        if (player.currentMediaItem == null) return false
+        // After an error ExoPlayer is IDLE but keeps the item and position; prepare() reloads
+        // from that position instead of starting the song over.
+        player.prepare()
+        player.play()
+        return true
     }
 
     override suspend fun preload(url: String, cacheKey: String) {
@@ -129,7 +151,7 @@ class StreamingRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) {
             val dataSpec = DataSpec.Builder()
                 .setUri(url)
-                .setKey(CACHE_KEY_PREFIX + cacheKey)
+                .setKey(com.watermelon.data.di.AudioCache.keyFor(cacheKey))
                 .setLength(PRELOAD_BYTES)
                 .build()
             val writer = CacheWriter(factory.createDataSource(), dataSpec, null, null)
@@ -159,7 +181,11 @@ class StreamingRepositoryImpl @Inject constructor(
     }
 
     override fun pause() = player.pause()
-    override fun resume() = player.play()
+    override fun resume() {
+        // A tap on play after a failed load should retry, not sit silently in the error state.
+        if (player.playbackState == Player.STATE_IDLE && player.currentMediaItem != null) player.prepare()
+        player.play()
+    }
     override fun stop() = player.stop()
 
     override fun seekTo(positionMs: Long) {

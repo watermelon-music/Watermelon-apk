@@ -44,9 +44,10 @@ class YouTubeStreamHeadersInterceptor : Interceptor {
             .removeAllQueryParameters("range")
             .removeAllQueryParameters("rn")
             .addQueryParameter("rn", requestNumber.getAndIncrement().toString())
-            .apply {
-                if (start > 0 || end != null) addQueryParameter("range", "$start-${end ?: ""}")
-            }
+            // Always send a range, even "0-": a request without one is throttled by YouTube to
+            // roughly playback speed (a 3.5 MB song took ~106 s instead of ~1 s), so on a phone
+            // connection the buffer ran dry within seconds and the song stopped.
+            .addQueryParameter("range", "$start-${end ?: ""}")
             .build()
 
         val builder = request.newBuilder()

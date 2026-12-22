@@ -32,7 +32,7 @@ fun HomeNativeVideoAd(
     playerViewModel: PlayerViewModel? = null,
     modifier: Modifier = Modifier
 ) {
-    if (isPremium) return
+    if (isPremium || com.watermelon.core.designsystem.ads.rememberAdFree()) return
 
     val context = LocalContext.current
     var nativeAdState by remember { mutableStateOf<NativeAd?>(null) }
@@ -126,7 +126,7 @@ fun HomeStandardBanner(
     adUnitId: String,
     modifier: Modifier = Modifier
 ) {
-    if (isPremium) return
+    if (isPremium || com.watermelon.core.designsystem.ads.rememberAdFree()) return
 
     val context = LocalContext.current
     var isLoaded by remember { mutableStateOf(false) }

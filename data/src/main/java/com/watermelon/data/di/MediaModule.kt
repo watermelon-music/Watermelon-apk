@@ -23,7 +23,9 @@ import javax.inject.Singleton
 @UnstableApi
 class AudioCacheHolder(
     val cache: Cache?,
-    val cacheDataSourceFactory: CacheDataSource.Factory?
+    val cacheDataSourceFactory: CacheDataSource.Factory?,
+    /** Network source with the YouTube request fixes, for reads that should bypass the cache. */
+    val httpDataSourceFactory: androidx.media3.datasource.DataSource.Factory
 )
 
 @UnstableApi
@@ -41,14 +43,15 @@ object MediaModule {
         okHttpClient: OkHttpClient
     ): AudioCacheHolder {
         val cache = AudioCache.create(context)
+        val http = OkHttpDataSource.Factory(playClient(okHttpClient)).setUserAgent(USER_AGENT)
         val factory = cache?.let {
             CacheDataSource.Factory()
                 .setCache(it)
-                .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(playClient(okHttpClient)).setUserAgent(USER_AGENT))
+                .setUpstreamDataSourceFactory(http)
                 // If the cache misbehaves, read from the network instead of failing playback.
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         }
-        return AudioCacheHolder(cache, factory)
+        return AudioCacheHolder(cache, factory, http)
     }
 
     private fun playClient(okHttpClient: OkHttpClient): OkHttpClient =

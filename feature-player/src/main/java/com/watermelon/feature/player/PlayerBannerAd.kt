@@ -33,7 +33,7 @@ fun PlayerBannerAd(
     modifier: Modifier = Modifier,
     displaySeconds: Int = 8
 ) {
-    if (isPremium || songId.isBlank()) return
+    if (isPremium || com.watermelon.core.designsystem.ads.rememberAdFree() || songId.isBlank()) return
 
     val context = androidx.compose.ui.platform.LocalContext.current
     var isLoaded by remember(songId) { mutableStateOf(false) }

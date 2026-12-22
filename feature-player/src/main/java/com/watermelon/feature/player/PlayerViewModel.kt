@@ -11,6 +11,7 @@ import com.watermelon.domain.model.SubscriptionPlan
 import com.watermelon.domain.player.PlaybackCommandDispatcher
 import com.watermelon.domain.repository.AuthRepository
 import com.watermelon.domain.repository.DownloadRepository
+import com.watermelon.domain.model.SongDownloadState
 import com.watermelon.domain.repository.LyricsRepository
 import com.watermelon.domain.repository.RadioStationRepository
 import com.watermelon.domain.repository.StreamingRepository
@@ -65,6 +66,10 @@ data class PlayerUiState(
     val isDownloading: Boolean = false,
     val downloadProgress: Float = 0f,
     val downloadErrorMessage: String? = null,
+    /** The playing song is saved on the device (its file exists). */
+    val isDownloaded: Boolean = false,
+    /** One-off "Already downloaded" notice; the screen offers to open Downloads. */
+    val downloadNotice: String? = null,
     val isRadioStream: Boolean = false,
     val isPremium: Boolean = false,
     /** "About the artist" for the playing song (loaded after playback starts). */
@@ -121,6 +126,10 @@ class PlayerViewModel @Inject constructor(
     private var insightsJob: Job? = null
     private var insightsSongId: String? = null
     private val MAX_CONSECUTIVE_ERRORS = 3
+    private val MAX_NETWORK_RETRIES = 6
+    private var recoveryJob: Job? = null
+    /** Song id + position to start from on the next [playCurrent] (error recovery). */
+    private var pendingResume: Pair<String, Long>? = null
     private var lastDatabaseUpdatePositionMs = 0L
 
     private var positionUpdateJob: Job? = null
@@ -169,34 +178,62 @@ class PlayerViewModel @Inject constructor(
             _uiState.update { it.copy(durationMs = durationMs) }
         }
 
-        override fun onPlaybackError(error: String) {
+        override fun onPlaybackError(error: String, httpStatus: Int?, isNetworkError: Boolean) {
             consecutiveErrors++
-            _uiState.update {
-                            it.copy(isBuffering = false, isPlaying = false, errorMessage = "Playback error. Retrying...")
-            }
-            if (consecutiveErrors > MAX_CONSECUTIVE_ERRORS) {
-                Timber.e("Max consecutive errors reached. Stopping auto-retry.")
+            val position = streamingRepository.currentPosition()
+            val currentSong = internalQueue.getOrNull(currentIndex)
+            Timber.w("Playback error #$consecutiveErrors at ${position}ms: $error")
+            if (_uiState.value.isRadioStream || currentSong == null) {
+                _uiState.update { it.copy(isBuffering = false, isPlaying = false, errorMessage = "Playback error. Retrying...") }
+                if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS) {
+                    viewModelScope.launch {
+                        delay(1000)
+                        _uiState.update { it.copy(errorMessage = null) }
+                        streamingRepository.recover()
+                    }
+                }
                 return
             }
-            viewModelScope.launch {
-                try {
-                    delay(1000)
-                    _uiState.update { it.copy(errorMessage = null) }
-                    if (consecutiveErrors <= 2) {
-                        // Invalidate cached URL before retry — Google Video URLs expire quickly
-                        val currentSong = internalQueue.getOrNull(currentIndex)
-                        if (currentSong != null) {
-                            val sourceUrl = currentSong.audioUrl?.takeIf { it.isNotBlank() }
-                                ?: "https://www.youtube.com/watch?v=${currentSong.id}"
-                            urlExtractor.invalidateCache(sourceUrl)
-                        }
-                        retryCurrent()
-                    } else if (hasNextInternal()) {
+            val songId = currentSong.id
+            recoveryJob?.cancel()
+            recoveryJob = viewModelScope.launch {
+                when {
+                    // Connection dropped: retry in place with backoff, keeping the position.
+                    isNetworkError && consecutiveErrors <= MAX_NETWORK_RETRIES -> {
+                        _uiState.update { it.copy(isBuffering = true, errorMessage = "Connection lost. Reconnecting…") }
+                        delay(1000L shl (consecutiveErrors - 1).coerceAtMost(4))
+                        _uiState.update { it.copy(errorMessage = null) }
+                        streamingRepository.recover()
+                    }
+                    isNetworkError -> {
+                        // Still offline: stop retrying and let the user resume (play retries).
+                        _uiState.update { it.copy(isBuffering = false, isPlaying = false, errorMessage = "No internet connection. Tap play to retry.") }
                         consecutiveErrors = 0
+                    }
+                    // Link expired or refused (403/410…) or a decode/source error: get a fresh
+                    // link and continue from the same position.
+                    consecutiveErrors <= MAX_CONSECUTIVE_ERRORS -> {
+                        _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
+                        val sourceUrl = currentSong.audioUrl?.takeIf { it.isNotBlank() }
+                            ?: "https://www.youtube.com/watch?v=$songId"
+                        urlExtractor.invalidateCache(sourceUrl)
+                        delay(500)
+                        if (internalQueue.getOrNull(currentIndex)?.id == songId) {
+                            pendingResume = songId to position
+                            playCurrent()
+                        }
+                    }
+                    // This song genuinely can't be played: say so and move on.
+                    hasNextInternal() -> {
+                        _uiState.update { it.copy(errorMessage = "Couldn't play \"${currentSong.title}\". Skipping.") }
+                        consecutiveErrors = 0
+                        delay(1500)
+                        _uiState.update { it.copy(errorMessage = null) }
                         playNextInternal()
                     }
-                } catch (_: Exception) {
-                    // Prevent crash from unexpected error during auto-skip
+                    else -> _uiState.update {
+                        it.copy(isBuffering = false, isPlaying = false, errorMessage = "Couldn't play \"${currentSong.title}\".")
+                    }
                 }
             }
         }
@@ -240,6 +277,15 @@ class PlayerViewModel @Inject constructor(
     init {
         streamingRepository.addListener(listener)
         restoreFromPlayer()
+        viewModelScope.launch {
+            var previous: Map<String, SongDownloadState> = emptyMap()
+            downloadRepository.downloadStates.collect { states ->
+                val songId = _uiState.value.currentSongId
+                val state = states[songId]
+                if (state != null && state != previous[songId]) applyDownloadState(songId, state)
+                previous = states
+            }
+        }
         commandDispatcher.onNext = { playNext() }
         commandDispatcher.onPrevious = { playPrevious() }
         loadPlaylists()
@@ -357,7 +403,8 @@ class PlayerViewModel @Inject constructor(
         songId: String = "",
         isRadioStream: Boolean = false,
         durationMs: Long = 0L,
-        radioStation: com.watermelon.domain.model.RadioStation? = null
+        radioStation: com.watermelon.domain.model.RadioStation? = null,
+        startPositionMs: Long = 0L
     ) {
         currentRadioStation = if (isRadioStream) radioStation else null
         if (isRadioStream && radioStation != null) {
@@ -369,17 +416,25 @@ class PlayerViewModel @Inject constructor(
             }
         }
         currentExtractionJob?.cancel()
-        consecutiveErrors = 0
+        // A recovery reload keeps counting errors so a song that keeps failing is eventually skipped.
+        if (startPositionMs == 0L) consecutiveErrors = 0
         currentExtractionJob = viewModelScope.launch {
-            _uiState.update { 
+            // Show the new song's details right away, before its stream URL is ready, so the
+            // previous song's title/artist/artwork never linger next to the new song.
+            _uiState.update {
                 it.copy(
-                    isBuffering = true, 
-                    errorMessage = null, 
+                    currentTitle = title,
+                    currentArtist = artist,
+                    artworkUrl = artwork,
+                    currentSongId = songId,
+                    isBuffering = true,
+                    errorMessage = null,
                     isRadioStream = isRadioStream,
-                    positionMs = 0L,
+                    positionMs = startPositionMs,
                     durationMs = if (durationMs > 0) durationMs else 0L
                 ) 
             }
+            if (!isRadioStream && songId.isNotBlank()) refreshDownloadState(songId)
             if (sourceUrl.startsWith("content://") ||
                 sourceUrl.startsWith("file:") ||
                 sourceUrl.startsWith("/")) {
@@ -398,7 +453,8 @@ class PlayerViewModel @Inject constructor(
                 streamingRepository.play(
                     playUrl, title, artist, artwork,
                     cacheKey = songId.takeIf { it.isNotBlank() },
-                    sourceUrl = sourceUrl
+                    sourceUrl = sourceUrl,
+                    startPositionMs = startPositionMs
                 )
                 _uiState.update {
                     it.copy(
@@ -407,7 +463,7 @@ class PlayerViewModel @Inject constructor(
                         artworkUrl = artwork,
                         currentSongId = songId,
                         isBuffering = false,
-                        positionMs = 0L,
+                        positionMs = startPositionMs,
                         // Keep any known duration from metadata until the player reports the actual one.
                         durationMs = if (durationMs > 0) durationMs else 0L
                     )
@@ -423,7 +479,8 @@ class PlayerViewModel @Inject constructor(
                         streamingRepository.play(
                             cleanUrl, title, artist, artwork,
                             cacheKey = songId.takeIf { !isRadioStream && it.isNotBlank() },
-                            sourceUrl = sourceUrl
+                            sourceUrl = sourceUrl,
+                            startPositionMs = startPositionMs
                         )
                         _uiState.update {
                             it.copy(
@@ -432,7 +489,7 @@ class PlayerViewModel @Inject constructor(
                                 artworkUrl = artwork,
                                 currentSongId = songId,
                                 isBuffering = false,
-                                positionMs = 0L,
+                                positionMs = startPositionMs,
                                 durationMs = if (durationMs > 0) durationMs else 0L
                             )
                         }
@@ -452,6 +509,9 @@ class PlayerViewModel @Inject constructor(
 
     private fun playCurrent() {
         val song = internalQueue.getOrNull(currentIndex) ?: return
+        val startPositionMs = pendingResume?.takeIf { it.first == song.id }?.second ?: 0L
+        pendingResume = null
+        val isRecovery = startPositionMs > 0
         val previousId = _uiState.value.currentSongId
         if (currentPlayStartMs > 0 && previousId.isNotBlank() && previousId != song.id) {
             val previousPosition = _uiState.value.positionMs
@@ -468,17 +528,23 @@ class PlayerViewModel @Inject constructor(
                 }
             }
         }
-        lastDatabaseUpdatePositionMs = 0L
-        currentPlayStartMs = System.currentTimeMillis()
+        if (!isRecovery) {
+            lastDatabaseUpdatePositionMs = 0L
+            currentPlayStartMs = System.currentTimeMillis()
+        }
         viewModelScope.launch {
-            runCatching { userActionsRepository.recordRecentlyPlayed(song, 0L) }
-            runCatching { transitionTracker.recordPlayStart(song) }
+            if (!isRecovery) {
+                runCatching { userActionsRepository.recordRecentlyPlayed(song, 0L) }
+                runCatching { transitionTracker.recordPlayStart(song) }
+            }
             val favorites = runCatching { userActionsRepository.getFavorites().first() }.getOrDefault(emptyList())
             _uiState.update { 
                 it.copy(
                     isFavorite = favorites.any { f -> f.id == song.id },
                     artist = if (it.currentSongId == song.id) it.artist else null,
-                    positionMs = 0L,
+                    isDownloading = false,
+                    isDownloaded = false,
+                    positionMs = startPositionMs,
                     durationMs = if (song.durationMs > 0) song.durationMs else 0L
                 ) 
             }
@@ -507,8 +573,10 @@ class PlayerViewModel @Inject constructor(
                 songId = song.id,
                 isRadioStream = false,
                 durationMs = song.durationMs,
-                radioStation = null
+                radioStation = null,
+                startPositionMs = startPositionMs
             )
+            if (isRecovery) return@launch
             prefetchNextSongUrl()
             updateQueueState()
             fetchLyrics(song)
@@ -836,77 +904,39 @@ class PlayerViewModel @Inject constructor(
 
     fun startDownload() {
         val song = internalQueue.getOrNull(currentIndex) ?: return
-        val sourceUrl = song.audioUrl?.takeIf { it.isNotBlank() }
-            ?: "https://www.youtube.com/watch?v=${song.id}"
         viewModelScope.launch {
-            _uiState.update { it.copy(isDownloading = true, downloadProgress = 0f, downloadErrorMessage = null) }
-            runCatching {
-                val directUrl = urlExtractor.extractAudioUrl(sourceUrl).getOrThrow()
-                withContext(Dispatchers.IO) {
-                    downloadToPrivateStorage(song, directUrl)
-                }
-            }.onSuccess {
-                _uiState.update { it.copy(isDownloading = false, downloadProgress = 1f, downloadErrorMessage = null) }
-            }.onFailure { e ->
-                Timber.e(e, "Download failed")
-                _uiState.update { it.copy(isDownloading = false, downloadProgress = 0f, downloadErrorMessage = e.localizedMessage ?: "Download failed") }
+            if (downloadRepository.isDownloaded(song.id)) {
+                _uiState.update { it.copy(isDownloaded = true, downloadNotice = "Already downloaded") }
+                return@launch
+            }
+            downloadRepository.enqueue(listOf(song))
+        }
+    }
+
+    fun clearDownloadNotice() {
+        _uiState.update { it.copy(downloadNotice = null) }
+    }
+
+    /** Mirrors the download queue's state for the playing song onto the player UI. */
+    private fun applyDownloadState(songId: String, state: SongDownloadState) {
+        if (_uiState.value.currentSongId != songId) return
+        _uiState.update {
+            when (state) {
+                is SongDownloadState.Downloading -> it.copy(isDownloading = true, downloadProgress = state.progress ?: 0f, isDownloaded = false)
+                SongDownloadState.Queued -> it.copy(isDownloading = true, downloadProgress = 0f, isDownloaded = false)
+                SongDownloadState.Completed -> it.copy(isDownloading = false, downloadProgress = 1f, isDownloaded = true)
+                is SongDownloadState.Failed -> it.copy(isDownloading = false, downloadProgress = 0f, isDownloaded = false, downloadErrorMessage = "Download failed: ${state.message}")
+                SongDownloadState.NotDownloaded -> it.copy(isDownloading = false, downloadProgress = 0f, isDownloaded = false)
             }
         }
     }
 
-    private suspend fun downloadToPrivateStorage(song: Song, url: String) {
-        val tempDir = context.cacheDir
-        val tempFile = File(tempDir, "${song.id}.mp3")
-        if (tempFile.exists()) tempFile.delete()
-
-        val request = okhttp3.Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36")
-            .build()
-        okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                Timber.e("Download failed with HTTP ${response.code}: ${response.message}")
-                throw IOException("Server returned ${response.code}")
-            }
-            val body = response.body ?: throw IOException("Empty response")
-            val totalBytes = body.contentLength()
-            Timber.d("Starting download. Total size: $totalBytes bytes")
-
-            body.byteStream().use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(8192)
-                    var downloadedBytes = 0L
-                    var read: Int
-                    while (input.read(buffer).also { read = it } != -1) {
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        if (totalBytes > 0) {
-                            val progress = downloadedBytes.toFloat() / totalBytes.toFloat()
-                            _uiState.update { it.copy(downloadProgress = progress) }
-                        }
-                    }
-                }
-            }
+    private fun refreshDownloadState(songId: String) {
+        viewModelScope.launch {
+            val state = downloadRepository.stateOf(songId)
+            // A failure from an earlier attempt shouldn't pop up again when the song is replayed.
+            applyDownloadState(songId, if (state is SongDownloadState.Failed) SongDownloadState.NotDownloaded else state)
         }
-
-        val fileSize = tempFile.length()
-
-        val musicDir = File(context.filesDir, "downloads")
-        if (!musicDir.exists()) musicDir.mkdirs()
-        val destFile = File(musicDir, "${song.id}.mp3")
-        if (destFile.exists()) destFile.delete()
-
-        if (!tempFile.renameTo(destFile)) {
-            tempFile.inputStream().use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-            tempFile.delete()
-        }
-
-        // Record in database so DownloadsScreen can show it
-        downloadRepository.recordDownload(song, destFile.absolutePath, fileSize)
     }
 
     private var sleepTimerJob: Job? = null

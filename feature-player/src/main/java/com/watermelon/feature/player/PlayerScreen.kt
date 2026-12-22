@@ -1,5 +1,9 @@
 package com.watermelon.feature.player
 
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -70,8 +74,12 @@ fun PlayerScreen(
     onQueueClick: () -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
     onArtistClick: (com.watermelon.domain.model.Artist) -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    /** Rewarded video unit for the "1 hour ad-free" offer; blank hides the offer. */
+    rewardedAdUnitId: String = "",
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
+    var showAdFreeSheet by remember { mutableStateOf(false) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
 
@@ -115,6 +123,16 @@ fun PlayerScreen(
         }
     }
 
+    // "Already downloaded": offer to open the saved song instead of downloading it again.
+    val downloadNotice = state.downloadNotice
+    LaunchedEffect(downloadNotice) {
+        if (!downloadNotice.isNullOrBlank()) {
+            val result = snackbarHostState.showSnackbar(downloadNotice, actionLabel = "Open", duration = SnackbarDuration.Short)
+            viewModel.clearDownloadNotice()
+            if (result == SnackbarResult.ActionPerformed) onOpenDownloads()
+        }
+    }
+
     // Observe download errors
     val downloadError = state.downloadErrorMessage
     LaunchedEffect(downloadError) {
@@ -145,6 +163,19 @@ fun PlayerScreen(
         }
     }
 
+    if (showAdFreeSheet) {
+        AdFreeSheet(
+            adUnitId = rewardedAdUnitId,
+            pauseMusic = {
+                val wasPlaying = state.isPlaying
+                viewModel.pause()
+                wasPlaying
+            },
+            resumeMusic = { viewModel.resume() },
+            onDismiss = { showAdFreeSheet = false }
+        )
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -158,6 +189,9 @@ fun PlayerScreen(
                 actions = {
                     IconButton(onClick = onQueueClick) {
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue")
+                    }
+                    if (!state.isPremium && rewardedAdUnitId.isNotBlank()) {
+                        AdFreeButton(onClick = { showAdFreeSheet = true })
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -473,6 +507,8 @@ fun PlayerScreen(
                                 }
                                 Text("${(state.downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = WatermelonRed)
                             }
+                        } else if (state.isDownloaded) {
+                            PlayerAction(icon = Icons.Filled.DownloadDone, label = "Downloaded", onClick = { viewModel.startDownload() })
                         } else {
                             PlayerAction(icon = Icons.Filled.Download, label = "Download", onClick = { requestDownload() })
                         }

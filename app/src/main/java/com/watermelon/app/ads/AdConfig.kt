@@ -11,7 +11,11 @@ object AdConfig {
     const val NATIVE_PROD = "ca-app-pub-2012618948788123/8054753408"
     const val BANNER_PROD = "ca-app-pub-2012618948788123/8054753408"
 
-    fun getRewardedInterstitialUnitId(): String = REWARDED_INTERSTITIAL_PROD
+    // Google's sample units: debug builds must never request real ads (AdMob counts that as invalid traffic).
+    private const val REWARDED_INTERSTITIAL_TEST = "ca-app-pub-3940256099942544/5354046379"
+
+    fun getRewardedInterstitialUnitId(): String =
+        if (com.watermelon.app.BuildConfig.DEBUG) REWARDED_INTERSTITIAL_TEST else REWARDED_INTERSTITIAL_PROD
     fun getNativeUnitId(): String = NATIVE_PROD
     fun getBannerUnitId(): String = BANNER_PROD
 }

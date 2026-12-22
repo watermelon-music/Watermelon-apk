@@ -12,8 +12,15 @@ interface StreamingRepository {
         artist: String = "",
         artworkUrl: String = "",
         cacheKey: String? = null,
-        sourceUrl: String? = null
+        sourceUrl: String? = null,
+        startPositionMs: Long = 0L
     )
+
+    /**
+     * Re-prepares the current item after an error, continuing from where it stopped.
+     * Returns false if there is nothing loaded to recover.
+     */
+    fun recover(): Boolean
 
     /**
      * What the shared player is currently loaded with, or null if nothing. Lets a freshly
@@ -49,7 +56,8 @@ interface StreamingRepository {
         fun onIsPlayingChanged(isPlaying: Boolean)
         fun onPositionDiscontinuity()
         fun onDurationChanged(durationMs: Long)
-        fun onPlaybackError(error: String)
+        /** [error] is "ERROR_CODE_NAME: message"; [httpStatus] is set for HTTP failures. */
+        fun onPlaybackError(error: String, httpStatus: Int? = null, isNetworkError: Boolean = false)
         fun onPlaybackCompleted()
     }
 }

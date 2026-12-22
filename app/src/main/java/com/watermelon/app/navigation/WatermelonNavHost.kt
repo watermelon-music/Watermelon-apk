@@ -301,6 +301,8 @@ fun WatermelonNavHost(
                 onBackClick = { navController.popBackStack() },
                 onQueueClick = { navController.navigate(Routes.QUEUE) },
                 onCreatePlaylist = { navController.navigate(Routes.CREATE_PLAYLIST) },
+                onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
+                rewardedAdUnitId = com.watermelon.app.ads.AdConfig.getRewardedInterstitialUnitId(),
                 viewModel = playerViewModel
             )
         }

@@ -35,6 +35,7 @@ object AdManager {
     val adBreakTriggered = _adBreakTriggered.asSharedFlow()
 
     fun init(context: Context, authRepository: AuthRepository) {
+        com.watermelon.core.designsystem.ads.AdFree.init(context)
         MobileAds.initialize(context) {}
         MobileAds.setAppMuted(true)
         Timber.d("AdManager: Mobile Ads SDK initialized and muted by default")
@@ -71,7 +72,7 @@ object AdManager {
     }
 
     fun triggerAdBreak() {
-        if (isPremium) return
+        if (isPremium || com.watermelon.core.designsystem.ads.AdFree.isActive()) return
         _adBreakTriggered.tryEmit(Unit)
     }
 

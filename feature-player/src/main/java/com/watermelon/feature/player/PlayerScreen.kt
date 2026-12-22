@@ -186,7 +186,7 @@ fun PlayerScreen(
                         Text("Now Playing")
                         state.playingFrom?.let { from ->
                             Text(
-                                "From $from",
+                                if (from.startsWith("From ", ignoreCase = true)) from else "From $from",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

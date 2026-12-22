@@ -58,6 +58,13 @@ class NewPipeUrlExtractorImpl @Inject constructor(
         Timber.i("Invalidated cache for $videoId")
     }
 
+    override fun videoIdFor(sourceUrl: String): String? {
+        val resolved = if (sourceUrl.startsWith(PlaylistLinks.YT_SEARCH_PREFIX)) {
+            searchMatches[sourceUrl.removePrefix(PlaylistLinks.YT_SEARCH_PREFIX)] ?: return null
+        } else sourceUrl
+        return extractVideoId(resolved)
+    }
+
     override suspend fun extractMetadata(sourceUrl: String): Result<YtDlpMetadata> = withContext(Dispatchers.IO) {
         extractorMutex.withLock {
             initializer.ensureInitialized()

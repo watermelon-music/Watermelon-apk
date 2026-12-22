@@ -122,7 +122,7 @@ class PlaylistDetailViewModel @Inject constructor(
                     _playlist.value = remote
                     loadBlendInfo(remote)
                     val currentUserIdVal = authRepository.getCurrentUserId()
-                    if (remote.ownerId == currentUserIdVal) {
+                    if (remote.ownerId == currentUserIdVal || remote.source == com.watermelon.domain.model.PlaylistSource.PHONE) {
                         playlistRepository.getUserPlaylists()
                             .map { playlists -> playlists.find { it.id == id } }
                             .collect { local ->

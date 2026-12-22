@@ -72,7 +72,8 @@ fun PlaylistDetailScreen(
     var songToDelete by remember { mutableStateOf<PlaylistSong?>(null) }
 
     val songs = playlist?.songs ?: emptyList()
-    val isOwned = playlist?.ownerId == currentUserId
+    val isPhonePlaylist = playlist?.source == com.watermelon.domain.model.PlaylistSource.PHONE
+    val isOwned = playlist?.ownerId == currentUserId || isPhonePlaylist
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
     val downloadMessage by viewModel.downloadMessage.collectAsStateWithLifecycle()
@@ -114,7 +115,8 @@ fun PlaylistDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
+                    // Playlists from the phone stay on the phone: nothing to share.
+                    if (!isPhonePlaylist) IconButton(onClick = {
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(
@@ -166,7 +168,8 @@ fun PlaylistDetailScreen(
                     onShuffleClick = { list -> playlist?.name?.let(onPlayFrom); onShuffleClick(list) },
                     allDownloaded = songs.isNotEmpty() && songs.all { it.songId in downloadedIds },
                     isDownloading = batch != null && !batch.isFinished,
-                    onDownloadClick = { viewModel.downloadPlaylist() }
+                    onDownloadClick = { viewModel.downloadPlaylist() },
+                    showDownload = !isPhonePlaylist
                 )
             }
 
@@ -318,7 +321,9 @@ private fun PlaylistCoverHeader(
     onShuffleClick: (List<Song>) -> Unit,
     allDownloaded: Boolean,
     isDownloading: Boolean,
-    onDownloadClick: () -> Unit
+    onDownloadClick: () -> Unit,
+    /** False for playlists from the phone: their songs are files already. */
+    showDownload: Boolean = true
 ) {
     val headerHeight = if (isLandscape()) 180.dp else 260.dp
     Box(
@@ -421,7 +426,7 @@ private fun PlaylistCoverHeader(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "${songs.size} songs",
+                text = if (songs.size == 1) "1 song" else "${songs.size} songs",
                 style = MaterialTheme.typography.bodyMedium.copy(color = Color.White.copy(alpha = 0.75f))
             )
             if (!isOwned && playlist != null) {
@@ -452,7 +457,7 @@ private fun PlaylistCoverHeader(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Download the whole playlist
-            OutlinedIconButton(
+            if (showDownload) OutlinedIconButton(
                 onClick = onDownloadClick,
                 modifier = Modifier.size(48.dp),
                 enabled = songs.isNotEmpty() && !isDownloading,

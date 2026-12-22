@@ -11,13 +11,15 @@ enum class PlaylistSource(val key: String, val label: String) {
     YOUTUBE("youtube", "YouTube"),
     YTMUSIC("ytmusic", "YouTube Music"),
     JIOSAAVN("jiosaavn", "JioSaavn"),
-    SHARED("shared", "Shared");
+    SHARED("shared", "Shared"),
+    /** Imported from files on this phone; stored on the phone only, never uploaded. */
+    PHONE("phone", "Your phone");
 
     /** Created and blended playlists are capped; imports are unlimited. */
     val countsTowardLimit: Boolean get() = this == CREATED || this == BLEND
 
     /** Imported or copied from a friend's QR/link — unlimited. */
-    val isImport: Boolean get() = this == SPOTIFY || this == YOUTUBE || this == YTMUSIC || this == JIOSAAVN || this == SHARED
+    val isImport: Boolean get() = this == SPOTIFY || this == YOUTUBE || this == YTMUSIC || this == JIOSAAVN || this == SHARED || this == PHONE
 
     companion object {
         /** Max created + blended playlists per user. */

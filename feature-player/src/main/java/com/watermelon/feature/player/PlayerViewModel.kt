@@ -522,6 +522,15 @@ class PlayerViewModel @Inject constructor(
                     .onSuccess { directUrl ->
                         val cleanUrl = directUrl.replace(Regex("[?&]range=[^&]*"), "")
                             .replace(Regex("[?&]$"), "")
+                        // Songs without a cover (e.g. from a playlist file) use the matched video's thumbnail.
+                        val artwork = artwork.ifBlank {
+                            urlExtractor.videoIdFor(sourceUrl)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }.orEmpty()
+                        }
+                        if (artwork.isNotBlank() && songId.isNotBlank()) {
+                            // Keep it on the queued song too, so history and Continue Listening show it.
+                            val i = internalQueue.indexOfFirst { it.id == songId && it.coverUrl.isNullOrBlank() }
+                            if (i >= 0) internalQueue[i] = internalQueue[i].copy(coverUrl = artwork)
+                        }
                         streamingRepository.play(
                             cleanUrl, title, artist, artwork,
                             cacheKey = songId.takeIf { !isRadioStream && it.isNotBlank() },

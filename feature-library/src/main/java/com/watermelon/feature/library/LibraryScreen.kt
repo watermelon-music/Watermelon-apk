@@ -2,6 +2,8 @@ package com.watermelon.feature.library
 
 import com.watermelon.core.designsystem.component.PlaylistSourceBadge
 import com.watermelon.core.designsystem.component.pressable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -91,6 +93,19 @@ fun LibraryScreen(
     var importText by rememberSaveable { mutableStateOf("") }
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+    val onPhoneImported: (Playlist) -> Unit = { playlist ->
+        showImportDialog = false
+        onPlaylistClick(playlist)
+    }
+    val pickPhoneSongs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.importFromPhoneFiles(uris.map { it.toString() }, onPhoneImported)
+    }
+    val pickPlaylistFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.importPhonePlaylistFile(it.toString(), onPhoneImported) }
+    }
+    val requestMusicPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pickPlaylistFile.launch(PLAYLIST_FILE_TYPES)
+    }
     val clipboard = LocalClipboardManager.current
     val createdCount by viewModel.createdCount.collectAsStateWithLifecycle()
     var showNewSheet by rememberSaveable { mutableStateOf(false) }
@@ -321,6 +336,15 @@ fun LibraryScreen(
                     importText = ""
                     onPlaylistClick(playlist)
                 }
+            },
+            onPickPhoneSongs = { pickPhoneSongs.launch(arrayOf("audio/*")) },
+            onPickPhonePlaylistFile = {
+                // Ask for music access first so entries can be found on the phone; either answer continues.
+                if (viewModel.hasPhoneMusicPermission()) pickPlaylistFile.launch(PLAYLIST_FILE_TYPES)
+                else requestMusicPermission.launch(
+                    if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO
+                    else android.Manifest.permission.READ_EXTERNAL_STORAGE
+                )
             },
             onDismiss = { showImportDialog = false }
         )
@@ -679,7 +703,7 @@ private fun PlaylistList(
                                     else -> playlist.source.label
                                 }
                                 Text(
-                                    text = listOfNotNull(origin, "${playlist.songs.size} songs").joinToString(" · "),
+                                    text = listOfNotNull(origin, if (playlist.songs.size == 1) "1 song" else "${playlist.songs.size} songs").joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = subtitleColor,
                                     maxLines = 1
@@ -1114,3 +1138,9 @@ fun LibraryAdCard(adUnitId: String) {
         }
     }
 }
+
+/** Types a file manager may report for .m3u / .m3u8 / .pls files. */
+private val PLAYLIST_FILE_TYPES = arrayOf(
+    "audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl",
+    "audio/x-scpls", "text/plain", "application/octet-stream"
+)

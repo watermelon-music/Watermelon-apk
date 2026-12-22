@@ -29,6 +29,12 @@ interface PlaylistRepository {
     suspend fun importFromLink(link: String): Result<Pair<Playlist, Int>>
     /** Removes songs that aren't music (see MusicFilter) from a playlist; returns how many. */
     suspend fun removeNonMusic(playlistId: String): Result<Int>
+    /** New playlist (kept on this phone only) from picked audio files; returns it and a summary. */
+    suspend fun importFromPhoneFiles(uris: List<String>): Result<Pair<Playlist, String>>
+    /** New playlist (kept on this phone only) from an .m3u/.m3u8/.pls file; returns it and a summary. */
+    suspend fun importPhonePlaylistFile(uri: String): Result<Pair<Playlist, String>>
+    /** Whether the app may look up songs among the phone's music (to match playlist-file entries). */
+    fun hasPhoneMusicPermission(): Boolean
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit>
     /** Replaces every song in [playlistId] with [songs], in order (used to refresh Blends). */
     suspend fun replaceSongs(playlistId: String, songs: List<Song>): Result<Int>

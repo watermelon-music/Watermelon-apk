@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
@@ -51,8 +52,12 @@ class PlaylistRepositoryImpl @Inject constructor(
     private val authRepository: com.watermelon.domain.repository.AuthRepository,
     private val initializer: com.watermelon.data.remote.youtube.NewPipeInitializer,
     private val linkImporter: com.watermelon.data.remote.importer.PlaylistLinkImporter,
-    private val httpClient: okhttp3.OkHttpClient
+    private val httpClient: okhttp3.OkHttpClient,
+    private val phonePlaylists: com.watermelon.data.local.phone.DevicePlaylistStore,
+    private val phoneImporter: com.watermelon.data.local.phone.PhoneImporter
 ) : PlaylistRepository {
+
+    private fun isPhone(id: String) = com.watermelon.data.local.phone.DevicePlaylistStore.isDeviceId(id)
 
     /** Set once a insert fails because the `source` column migration hasn't been run yet. */
     @Volatile
@@ -83,7 +88,42 @@ class PlaylistRepositoryImpl @Inject constructor(
         }
     }
 
-    override fun getUserPlaylists(): Flow<List<Playlist>> = _playlists.asStateFlow()
+    /** Cloud playlists plus the ones kept only on this phone (imported from its files). */
+    private val allPlaylists: kotlinx.coroutines.flow.StateFlow<List<Playlist>> =
+        kotlinx.coroutines.flow.combine(_playlists, phonePlaylists.playlists) { cloud, phone -> cloud + phone }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, _playlists.value + phonePlaylists.playlists.value)
+
+    override fun getUserPlaylists(): Flow<List<Playlist>> = allPlaylists
+
+    override suspend fun importFromPhoneFiles(uris: List<String>): Result<Pair<Playlist, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val result = phoneImporter.fromAudioFiles(uris.map(android.net.Uri::parse))
+            if (result.songs.isEmpty()) throw IllegalStateException("Those files couldn't be read as audio")
+            val playlist = phonePlaylists.create(result.name, "Imported from your phone", result.songs)
+            playlist to buildString {
+                append("Added ${result.songs.size} songs from your phone")
+                if (result.missing > 0) append(" · ${result.missing} couldn't be read")
+            }
+        }.onFailure { Timber.w(it, "Phone file import failed") }
+    }
+
+    override suspend fun importPhonePlaylistFile(uri: String): Result<Pair<Playlist, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val result = phoneImporter.fromPlaylistFile(android.net.Uri.parse(uri))
+            val playlist = phonePlaylists.create(result.name, "Imported from your phone", result.songs)
+            playlist to buildString {
+                append("Imported ${result.songs.size} songs")
+                val parts = listOfNotNull(
+                    result.onPhone.takeIf { it > 0 }?.let { "$it from your phone" },
+                    result.online.takeIf { it > 0 }?.let { "$it matched online" },
+                    result.missing.takeIf { it > 0 }?.let { "$it not found" }
+                )
+                if (parts.isNotEmpty()) append(" · " + parts.joinToString(" · "))
+            }
+        }.onFailure { Timber.w(it, "Phone playlist file import failed") }
+    }
+
+    override fun hasPhoneMusicPermission(): Boolean = phoneImporter.hasMusicPermission()
 
     override suspend fun refresh(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching { refreshPlaylists() }
@@ -185,6 +225,7 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun addSongToPlaylist(playlistId: String, song: Song): Result<Unit> =
         withContext(Dispatchers.IO) {
+            if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.addSongs(playlistId, listOf(song)); Unit }
             runCatching {
                 // Get position from remote count (don't depend on local cache)
                 val existingCount = runCatching {
@@ -237,6 +278,7 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun addSongsToPlaylist(playlistId: String, songs: List<Song>): Result<Int> =
         withContext(Dispatchers.IO) {
+            if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.addSongs(playlistId, songs) }
             runCatching {
                 // One read + one insert per 200 songs, instead of 3 requests and a full refresh per song.
                 val existing = runCatching {
@@ -271,6 +313,7 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun replaceSongs(playlistId: String, songs: List<Song>): Result<Int> =
         withContext(Dispatchers.IO) {
+            if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.replaceSongs(playlistId, songs); songs.size }
             runCatching {
                 client.postgrest.from("playlist_songs").delete { filter { eq("playlist_id", playlistId) } }
                 addSongsToPlaylist(playlistId, songs).getOrThrow()
@@ -280,6 +323,7 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
+            if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.removeSong(playlistId, songId); Unit }
             runCatching {
                 client.postgrest.from("playlist_songs").delete {
                     filter {
@@ -293,6 +337,7 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun deletePlaylist(playlistId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
+            if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.delete(playlistId); Unit }
             runCatching {
                 client.postgrest.from("playlist_songs").delete {
                     filter { eq("playlist_id", playlistId) }
@@ -309,6 +354,9 @@ class PlaylistRepositoryImpl @Inject constructor(
         }
 
     override suspend fun sharePlaylist(playlistId: String): Result<String> = withContext(Dispatchers.IO) {
+        if (isPhone(playlistId)) {
+            return@withContext Result.failure(IllegalStateException("Playlists from your phone stay on your phone, so they can't be shared"))
+        }
         runCatching {
             val playlist = _playlists.value.firstOrNull { it.id == playlistId }
                 ?: throw IllegalStateException("Playlist not found")
@@ -337,6 +385,7 @@ class PlaylistRepositoryImpl @Inject constructor(
     }
 
     override suspend fun editPlaylist(playlistId: String, name: String, description: String?): Result<Unit> = withContext(Dispatchers.IO) {
+        if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.rename(playlistId, name, description); Unit }
         runCatching {
             client.postgrest.from("playlists").update({
                 set("name", name)
@@ -353,6 +402,10 @@ class PlaylistRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getPlaylistById(playlistId: String): Result<Playlist> = withContext(Dispatchers.IO) {
+        if (isPhone(playlistId)) {
+            return@withContext phonePlaylists.get(playlistId)?.let { Result.success(it) }
+                ?: Result.failure(IllegalStateException("Playlist not found"))
+        }
         runCatching {
             _playlists.value.firstOrNull { it.id == playlistId }?.let { return@runCatching it }
 

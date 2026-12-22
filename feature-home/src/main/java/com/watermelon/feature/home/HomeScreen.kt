@@ -610,7 +610,7 @@ private fun PlaylistBoxCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${playlist.songCount} songs",
+                        text = if (playlist.songCount == 1) "1 song" else "${playlist.songCount} songs",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.8f)
                     )

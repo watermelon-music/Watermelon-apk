@@ -219,6 +219,32 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun hasPhoneMusicPermission(): Boolean = playlistRepository.hasPhoneMusicPermission()
+
+    /** Playlist (kept on this phone) from audio files the user picked. */
+    fun importFromPhoneFiles(uris: List<String>, onImported: (Playlist) -> Unit) {
+        if (uris.isEmpty() || _isImporting.value) return
+        viewModelScope.launch {
+            _isImporting.value = true
+            playlistRepository.importFromPhoneFiles(uris)
+                .onSuccess { (playlist, summary) -> _createMessage.value = summary; onImported(playlist) }
+                .onFailure { e -> _createMessage.value = e.message ?: "Import failed" }
+            _isImporting.value = false
+        }
+    }
+
+    /** Playlist (kept on this phone) from an .m3u / .m3u8 / .pls file. */
+    fun importPhonePlaylistFile(uri: String, onImported: (Playlist) -> Unit) {
+        if (_isImporting.value) return
+        viewModelScope.launch {
+            _isImporting.value = true
+            playlistRepository.importPhonePlaylistFile(uri)
+                .onSuccess { (playlist, summary) -> _createMessage.value = summary; onImported(playlist) }
+                .onFailure { e -> _createMessage.value = e.message ?: "Import failed" }
+            _isImporting.value = false
+        }
+    }
+
     fun deletePlaylist(playlistId: String) {
         viewModelScope.launch {
             val isBlend = playlists.value.firstOrNull { it.id == playlistId }?.source == PlaylistSource.BLEND

@@ -19,7 +19,7 @@ data class Song(
     val genre: String?,
     val releaseDate: String?
 ) : Parcelable {
-    /** Opened from the phone with "Open with Watermelon": readable only for now, never synced. */
+    /** An audio file on this phone (opened with Watermelon or imported): private, never synced. */
     val isOpenedFile: Boolean get() = id.startsWith(OPENED_FILE_PREFIX)
 
     companion object {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -151,13 +154,17 @@ fun ImportPlaylistSheet(
     onTextChange: (String) -> Unit,
     isImporting: Boolean,
     onImport: () -> Unit,
+    onPickPhoneSongs: () -> Unit,
+    onPickPhonePlaylistFile: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val detected = remember(text) { PlaylistLinks.detectSource(text) }
     ModalBottomSheet(
         onDismissRequest = { if (!isImporting) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
     ) {
         Column(
             Modifier.navigationBarsPadding().padding(horizontal = WatermelonSpacing.lg).padding(bottom = WatermelonSpacing.lg),
@@ -218,7 +225,7 @@ fun ImportPlaylistSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     src != null -> StatusLine(Icons.Filled.CheckCircle, "${src.label} link detected", Color(0xFF22C55E))
-                    else -> StatusLine(Icons.Filled.ErrorOutline, "Not a Spotify, YouTube or YouTube Music playlist link", MaterialTheme.colorScheme.error)
+                    else -> StatusLine(Icons.Filled.ErrorOutline, "Not a Spotify, YouTube, YouTube Music or JioSaavn link", MaterialTheme.colorScheme.error)
                 }
             }
 
@@ -228,6 +235,73 @@ fun ImportPlaylistSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),
                 modifier = Modifier.fillMaxWidth().height(52.dp)
             ) { Text(if (detected != null) "Import from ${detected.label}" else "Import") }
+
+            // ── From the phone's own files ──
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    "or from your phone",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = WatermelonSpacing.sm)
+                )
+                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm)) {
+                PhoneImportTile(
+                    icon = Icons.Filled.LibraryMusic,
+                    title = "Pick songs",
+                    subtitle = "Audio files",
+                    enabled = !isImporting,
+                    onClick = onPickPhoneSongs,
+                    modifier = Modifier.weight(1f)
+                )
+                PhoneImportTile(
+                    icon = Icons.Filled.Description,
+                    title = "Playlist file",
+                    subtitle = ".m3u · .m3u8 · .pls",
+                    enabled = !isImporting,
+                    onClick = onPickPhonePlaylistFile,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                "Stays on this phone and isn't uploaded. Songs not on the phone are matched online.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhoneImportTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)), RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(title, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 }

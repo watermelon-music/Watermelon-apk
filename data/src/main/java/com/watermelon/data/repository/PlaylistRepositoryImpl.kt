@@ -493,10 +493,19 @@ class PlaylistRepositoryImpl @Inject constructor(
             if (playlist.isSharedWithMe) throw IllegalStateException("Only the owner can change this")
             val code = if (enabled) playlist.collabCode ?: generateCollabCode() else null
             try {
-                client.postgrest.from("playlists").update({
+                // Ask for the updated row back: a blocked update returns nothing instead of failing,
+                // and an invite link with a code the server never saved would say "private".
+                val saved = client.postgrest.from("playlists").update({
                     set("is_collaborative", enabled)
                     set("collab_code", code)
-                }) { filter { eq("id", playlistId) } }
+                }) {
+                    select()
+                    filter { eq("id", playlistId) }
+                }.decodeList<PlaylistRow>()
+                val row = saved.firstOrNull() ?: throw IllegalStateException("Couldn't save that change. Try again.")
+                if (row.is_collaborative != enabled || (enabled && row.collab_code != code)) {
+                    throw IllegalStateException("Couldn't save that change. Try again.")
+                }
             } catch (e: Exception) {
                 if ((e.message ?: "").contains("is_collaborative") || (e.message ?: "").contains("collab_code")) {
                     throw IllegalStateException("Collaborative playlists aren't available yet. Please try again later.")

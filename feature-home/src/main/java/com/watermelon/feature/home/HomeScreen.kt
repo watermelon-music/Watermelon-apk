@@ -199,10 +199,10 @@ fun HomeScreenContent(
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                     if (user != null) {
-                        // 48dp touch target around the 36dp avatar.
+                        // 48dp touch target around the 36dp avatar; the holiday hat sits outside the clip.
+                        Box(Modifier.padding(end = 4.dp).size(48.dp)) {
                         Box(
                             modifier = Modifier
-                                .padding(end = 4.dp)
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .clickable(onClickLabel = "Open profile", onClick = onProfileClick),
@@ -219,6 +219,21 @@ fun HomeScreenContent(
                                     .clip(CircleShape),
                                 contentScale = ContentScale.Crop
                             )
+                            if (com.watermelon.core.designsystem.component.rememberHolidaySeason()) {
+                                com.watermelon.core.designsystem.component.SnowfallOverlay(
+                                    Modifier.size(36.dp).clip(CircleShape),
+                                    flakes = 8
+                                )
+                            }
+                        }
+                        if (com.watermelon.core.designsystem.component.rememberHolidaySeason()) {
+                            com.watermelon.core.designsystem.component.ChristmasHat(
+                                size = 22.dp,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 4.dp, y = (-4).dp)
+                            )
+                        }
                         }
                     }
                 },

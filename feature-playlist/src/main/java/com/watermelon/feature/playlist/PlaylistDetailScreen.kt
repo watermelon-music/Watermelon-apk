@@ -380,7 +380,8 @@ private fun PlaylistCoverHeader(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(20.dp)
+                // Leave room for the Download / Shuffle / Play buttons on the right.
+                .padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 196.dp)
         ) {
             // Waveform code
             playlist?.id?.let { pid ->

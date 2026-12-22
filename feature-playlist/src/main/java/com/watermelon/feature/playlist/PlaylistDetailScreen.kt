@@ -368,53 +368,11 @@ private fun PlaylistCoverHeader(
             .fillMaxWidth()
             .height(headerHeight)
     ) {
-        // Cover mosaic background
-        val covers = songs.mapNotNull { it.coverUrl }.take(4)
-        when {
-            covers.isEmpty() -> {
-                AsyncImage(
-                    model = "https://picsum.photos/seed/$playlistId/600/600",
-                    contentDescription = "Playlist cover",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            }
-            covers.size == 1 -> {
-                AsyncImage(
-                    model = covers[0],
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            }
-            covers.size == 2 -> {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(model = covers[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                    AsyncImage(model = covers[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                }
-            }
-            covers.size == 3 -> {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(model = covers[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        AsyncImage(model = covers[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Crop)
-                        AsyncImage(model = covers[2], contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Crop)
-                    }
-                }
-            }
-            else -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(model = covers[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                        AsyncImage(model = covers[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                    }
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(model = covers[2], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                        AsyncImage(model = covers[3], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                    }
-                }
-            }
-        }
+        // A nature scene of its own for every playlist (drawn on the phone, no downloads).
+        com.watermelon.core.designsystem.component.NatureScene(
+            seed = playlistId,
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Gradient overlay for readability
         Box(

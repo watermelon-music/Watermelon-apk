@@ -5,12 +5,13 @@ import retrofit2.http.POST
 
 interface PaymentApi {
 
-    @POST("https://watermelon-api-oxx2.onrender.com/payments/create-order")
+    // Relative to the configured WATERMELON_API_URL (Retrofit base URL).
+    @POST("payments/create-order")
     suspend fun createOrder(
         @Body request: BackendCreateOrderRequest
     ): BackendCreateOrderResponse
 
-    @POST("https://watermelon-api-oxx2.onrender.com/payments/verify-payment")
+    @POST("payments/verify-payment")
     suspend fun verifyPayment(
         @Body request: BackendVerifyPaymentRequest
     ): BackendVerifyPaymentResponse

@@ -19,7 +19,7 @@ import java.net.URL
 import kotlin.coroutines.coroutineContext
 
 object AppUpdater {
-    private const val RELEASES_API = "https://watermelon-api-oxx2.onrender.com/releases"
+    private val RELEASES_API = com.watermelon.data.BuildConfig.WATERMELON_API_URL.trimEnd('/') + "/releases"
 
     data class UpdateInfo(
         val version: String,

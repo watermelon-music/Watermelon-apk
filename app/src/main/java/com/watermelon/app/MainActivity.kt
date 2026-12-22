@@ -644,6 +644,8 @@ private fun handleDeepLink(
     authRepository: com.watermelon.domain.repository.AuthRepository,
     scope: kotlinx.coroutines.CoroutineScope
 ) {
+    // Links to the configured Watermelon server (not a hard-coded host).
+    val apiHost = android.net.Uri.parse(com.watermelon.data.BuildConfig.WATERMELON_API_URL).host
     when {
         uri.scheme == "watermelon" && uri.host == "confirm" -> {
             scope.launch {
@@ -656,14 +658,14 @@ private fun handleDeepLink(
         }
         // Blend invite: watermelon://blend/<userId> or https://…/blend/<userId>
         (uri.scheme == "watermelon" && uri.host == "blend") ||
-            (uri.scheme == "https" && uri.host == "watermelon-api-oxx2.onrender.com" && uri.path?.startsWith("/blend/") == true) -> {
+            (uri.scheme == "https" && uri.host == apiHost && uri.path?.startsWith("/blend/") == true) -> {
             val partnerId = com.watermelon.domain.importer.PlaylistLinks.blendPartnerId(uri.toString()) ?: return
             com.watermelon.domain.importer.PlaylistLinks.pendingBlend.value = partnerId
             navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
         }
         // Playlist link / QR: the Library opens it if it's ours, otherwise adds a copy.
         (uri.scheme == "watermelon" && uri.host == "playlist") ||
-            (uri.scheme == "https" && (uri.host == "watermelon.app" || uri.host == "watermelon-api-oxx2.onrender.com") && uri.path?.startsWith("/playlist/") == true) -> {
+            (uri.scheme == "https" && (uri.host == "watermelon.app" || uri.host == apiHost) && uri.path?.startsWith("/playlist/") == true) -> {
             com.watermelon.domain.importer.PlaylistLinks.pendingShared.value = uri.toString()
             navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
         }

@@ -130,6 +130,25 @@ class PlayerViewModel @Inject constructor(
     private var recoveryJob: Job? = null
     /** Song id + position to start from on the next [playCurrent] (error recovery). */
     private var pendingResume: Pair<String, Long>? = null
+    /** Song id + position for a "Continue Listening" start (a normal play, not a recovery). */
+    private var pendingContinue: Pair<String, Long>? = null
+    private val resumePrefs by lazy { context.getSharedPreferences("resume_positions", Context.MODE_PRIVATE) }
+    private var lastPositionSaveMs = 0L
+
+    /** Remembers where the current song is, so Continue Listening can pick up from there. */
+    private fun saveResumePosition() {
+        val songId = _uiState.value.currentSongId
+        if (songId.isBlank() || _uiState.value.isRadioStream) return
+        val position = streamingRepository.currentPosition()
+        val duration = streamingRepository.duration()
+        val edit = resumePrefs.edit()
+        // Finished (or barely started) songs start over next time.
+        if (position < 10_000 || (duration > 0 && position > duration - 15_000)) edit.remove(songId) else edit.putLong(songId, position)
+        edit.apply()
+        if (resumePrefs.all.size > 100) {
+            resumePrefs.edit().apply { resumePrefs.all.keys.take(resumePrefs.all.size - 100).forEach { remove(it) } }.apply()
+        }
+    }
     private var lastDatabaseUpdatePositionMs = 0L
 
     private var positionUpdateJob: Job? = null
@@ -143,6 +162,10 @@ class PlayerViewModel @Inject constructor(
             while (true) {
                 if (!_isSeeking.value) {
                     updatePosition()
+                }
+                if (streamingRepository.isPlaying() && System.currentTimeMillis() - lastPositionSaveMs > 10_000) {
+                    lastPositionSaveMs = System.currentTimeMillis()
+                    saveResumePosition()
                 }
                 // Higher frequency while actively playing to keep the slider smooth.
                 delay(if (streamingRepository.isPlaying()) 250L else 750L)
@@ -165,6 +188,7 @@ class PlayerViewModel @Inject constructor(
                 consecutiveErrors = 0
                 onSongPlaying()
             }
+            if (!isPlaying) saveResumePosition()
             // Keep updating even when paused so the slider stays in sync after a seek.
             startPositionUpdates()
             _uiState.update { it.copy(isPlaying = isPlaying) }
@@ -383,8 +407,18 @@ class PlayerViewModel @Inject constructor(
         playQueue(listOf(song), 0)
     }
 
-    fun playQueue(songs: List<Song>, startIndex: Int = 0) {
+    /**
+     * Plays [songs] from [startIndex]. With [resume] (Continue Listening) the first song starts
+     * where it was left, if it was stopped part-way through.
+     */
+    fun playQueue(songs: List<Song>, startIndex: Int = 0, resume: Boolean = false) {
         if (songs.isEmpty()) return
+        if (resume) {
+            songs.getOrNull(startIndex)?.let { song ->
+                val saved = resumePrefs.getLong(song.id, 0L)
+                if (saved > 0) pendingContinue = song.id to saved
+            }
+        }
         originalQueue = songs.toList()
         internalQueue.clear()
         internalQueue.addAll(songs)
@@ -509,9 +543,13 @@ class PlayerViewModel @Inject constructor(
 
     private fun playCurrent() {
         val song = internalQueue.getOrNull(currentIndex) ?: return
-        val startPositionMs = pendingResume?.takeIf { it.first == song.id }?.second ?: 0L
+        val recoveryPositionMs = pendingResume?.takeIf { it.first == song.id }?.second ?: 0L
         pendingResume = null
-        val isRecovery = startPositionMs > 0
+        val isRecovery = recoveryPositionMs > 0
+        val continuePositionMs = pendingContinue?.takeIf { it.first == song.id }?.second ?: 0L
+        pendingContinue = null
+        val startPositionMs = if (isRecovery) recoveryPositionMs else continuePositionMs
+        if (!isRecovery && _uiState.value.currentSongId.isNotBlank() && _uiState.value.currentSongId != song.id) saveResumePosition()
         val previousId = _uiState.value.currentSongId
         if (currentPlayStartMs > 0 && previousId.isNotBlank() && previousId != song.id) {
             val previousPosition = _uiState.value.positionMs

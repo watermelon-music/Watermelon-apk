@@ -74,6 +74,8 @@ fun HomeScreen(
     onSettingsClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
     onSongClick: (Song, List<Song>) -> Unit = { _, _ -> },
+    /** Continue Listening: like [onSongClick] but resumes where the song was left. */
+    onContinueListening: (Song, List<Song>) -> Unit = onSongClick,
     onPlayerClick: () -> Unit = {},
     onArtistClick: (Artist) -> Unit = {},
     onPlaylistClick: (com.watermelon.domain.model.CommunityPlaylist) -> Unit = {},
@@ -114,6 +116,7 @@ fun HomeScreen(
         onSettingsClick = onSettingsClick,
         onProfileClick = onProfileClick,
         onSongClick = onSongClick,
+        onContinueListening = onContinueListening,
         onPlayerClick = onPlayerClick,
         onAddToPlaylist = viewModel::onAddToPlaylistClick,
         onSaveCommunityPlaylist = viewModel::saveCommunityPlaylist,
@@ -165,6 +168,7 @@ fun HomeScreenContent(
     onSettingsClick: () -> Unit,
     onProfileClick: () -> Unit = {},
     onSongClick: (Song, List<Song>) -> Unit,
+    onContinueListening: (Song, List<Song>) -> Unit = onSongClick,
     onPlayerClick: () -> Unit,
     onAddToPlaylist: (Song) -> Unit,
     onSaveCommunityPlaylist: (com.watermelon.domain.model.CommunityPlaylist) -> Unit = {},
@@ -240,6 +244,17 @@ fun HomeScreenContent(
                 }
             }
 
+            // ── CONTINUE LISTENING ──
+            if (uiState.recentlyPlayed.isNotEmpty()) {
+                item(key = "continue") {
+                    SectionHeader(title = "Continue Listening")
+                    SongHorizontalRow(
+                        songs = uiState.recentlyPlayed,
+                        onSongClick = onContinueListening
+                    )
+                }
+            }
+
             // ── MADE FOR YOU (built on-device from yesterday's listening) ──
             uiState.dailyMix?.takeIf { it.songs.isNotEmpty() }?.let { mix ->
                 item(key = "daily_mix") {
@@ -262,17 +277,6 @@ fun HomeScreenContent(
                 item(key = "top_hits") {
                     SectionHeader(title = "Top Hits")
                     SongHorizontalRow(songs = uiState.trendingMusic.take(8), onSongClick = onSongClick)
-                }
-            }
-
-            // ── CONTINUE LISTENING ──
-            if (uiState.recentlyPlayed.isNotEmpty()) {
-                item(key = "continue") {
-                    SectionHeader(title = "Continue Listening")
-                    SongHorizontalRow(
-                        songs = uiState.recentlyPlayed,
-                        onSongClick = onSongClick
-                    )
                 }
             }
 

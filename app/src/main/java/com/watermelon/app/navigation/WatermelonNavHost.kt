@@ -201,6 +201,10 @@ fun WatermelonNavHost(
                     playerViewModel.playQueue(songs, songs.indexOf(song))
                     navController.navigate(Routes.PLAYER)
                 },
+                onContinueListening = { song: Song, songs: List<Song> ->
+                    playerViewModel.playQueue(songs, songs.indexOf(song), resume = true)
+                    navController.navigate(Routes.PLAYER)
+                },
                 playerViewModel = playerViewModel,
                 onPlayerClick = { navController.navigate(Routes.PLAYER) },
                 onArtistClick = { artist ->

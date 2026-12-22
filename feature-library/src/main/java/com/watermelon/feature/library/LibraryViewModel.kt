@@ -41,7 +41,11 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             friendRequests.respond(request, accept)
                 .onSuccess {
-                    _createMessage.value = if (!accept) "Request declined" else
+                    _createMessage.value = if (!accept) "Request declined"
+                    else if (request.kind == com.watermelon.domain.model.FriendRequest.Kind.COLLAB) {
+                        playlistRepository.refresh()
+                        "You joined \"${request.playlistName ?: "the playlist"}\""
+                    } else
                         blendRepository.create(request.otherUserId).fold(
                             onSuccess = { "Blend with ${request.otherName} is ready" },
                             onFailure = { it.message ?: "Couldn't create the Blend" }

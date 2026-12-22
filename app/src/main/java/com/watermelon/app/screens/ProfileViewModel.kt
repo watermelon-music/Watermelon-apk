@@ -104,7 +104,28 @@ class ProfileViewModel @Inject constructor(
         _editState.update { it.copy(username = name) }
     }
 
-    fun saveProfile() {
+    /** Shrinks the picked photo to 512px, uploads it and makes it the profile picture right away. */
+    fun uploadPhoto(context: android.content.Context, uri: android.net.Uri) {
+        if (_editState.value.isUploadingPhoto) return
+        viewModelScope.launch {
+            _editState.update { it.copy(isUploadingPhoto = true, error = null) }
+            val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { AvatarImage.toJpeg(context, uri) }.getOrNull()
+            }
+            if (jpeg == null) {
+                _editState.update { it.copy(isUploadingPhoto = false, error = "Couldn't read that photo. Try another one.") }
+                return@launch
+            }
+            authRepository.uploadAvatar(jpeg)
+                .onSuccess { url ->
+                    _editState.update { it.copy(avatarUrl = url, isUploadingPhoto = false) }
+                    authRepository.refreshUser()?.let { _user.value = it }
+                }
+                .onFailure { e -> _editState.update { it.copy(isUploadingPhoto = false, error = e.message ?: "Upload failed") } }
+        }
+    }
+
+    fun saveProfile(onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             _editState.update { it.copy(isSaving = true, error = null) }
             val state = _editState.value
@@ -125,6 +146,7 @@ class ProfileViewModel @Inject constructor(
 
             if (error == null) {
                 authRepository.refreshUser()?.let { _user.value = it }
+                onSaved()
             }
             _editState.update {
                 it.copy(
@@ -186,5 +208,6 @@ data class EditState(
     val displayName: String = "",
     val username: String = "",
     val avatarUrl: String = "",
+    val isUploadingPhoto: Boolean = false,
     val error: String? = null
 )

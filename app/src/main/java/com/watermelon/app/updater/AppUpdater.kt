@@ -27,6 +27,38 @@ object AppUpdater {
         val downloadUrl: String
     )
 
+    /** Like [checkForUpdate] but tells "no update" (success null) apart from "couldn't check" (failure). */
+    suspend fun checkForUpdateResult(currentVersion: String): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 15000
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            if (connection.responseCode != 200) return@withContext Result.failure(IllegalStateException("HTTP ${connection.responseCode}"))
+            val releases = org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+            if (releases.length() == 0) return@withContext Result.success(null)
+            val json = releases.getJSONObject(0)
+            val tag = json.getString("tag_name")
+            val assets = json.getJSONArray("assets")
+            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
+                .firstOrNull { it.getString("name").endsWith(".apk") }
+                ?.getString("browser_download_url").orEmpty()
+            Result.success(
+                if (apk.isNotEmpty() && isNewerVersion(currentVersion, tag)) UpdateInfo(tag, json.optString("body", ""), apk) else null
+            )
+        } catch (e: Exception) {
+            Timber.e(e, "Check for update failed")
+            Result.failure(e)
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     suspend fun checkForUpdate(currentVersion: String): UpdateInfo? = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
         try {

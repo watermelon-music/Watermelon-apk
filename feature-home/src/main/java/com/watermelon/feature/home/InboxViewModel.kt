@@ -48,12 +48,17 @@ class InboxViewModel @Inject constructor(
 
     private val broadcasts = MutableStateFlow<List<Broadcast>>(emptyList())
 
+    private data class Hidden(val update: String?, val requests: Set<String>, val messages: Set<String>)
+
+    private val hidden = combine(inbox.hiddenUpdate, inbox.hiddenRequests, inbox.dismissedMessages) { u, r, m -> Hidden(u, r, m) }
+
     val state: StateFlow<InboxState> = combine(
-        inbox.update, requests.incoming, broadcasts, inbox.dismissedMessages, busy
-    ) { update, incoming, all, dismissed, busyIds ->
+        inbox.update, requests.incoming, broadcasts, hidden, busy
+    ) { update, incoming, all, h, busyIds ->
+        val dismissed = h.messages
         InboxState(
-            update = update,
-            requests = incoming,
+            update = update?.takeIf { it.version != h.update },
+            requests = incoming.filter { it.id !in h.requests },
             // "[REFRESH]" rows are signals for the app, not messages for people.
             messages = all.filter { it.active && !it.message.startsWith("[") && it.id.toString() !in dismissed },
             busyIds = busyIds
@@ -78,6 +83,12 @@ class InboxViewModel @Inject constructor(
     fun openUpdate() = inbox.requestOpenUpdate()
 
     fun dismiss(message: Broadcast) = inbox.dismissMessage(message.id.toString())
+
+    fun clearAll() {
+        val s = state.value
+        inbox.clearAll(s.update?.version, s.requests.map { it.id }, s.messages.map { it.id.toString() })
+        if (s.requests.isNotEmpty()) _message.value = "Cleared. You can still answer requests in Library → Blend."
+    }
 
     fun respond(request: FriendRequest, accept: Boolean) {
         if (request.id in busy.value) return

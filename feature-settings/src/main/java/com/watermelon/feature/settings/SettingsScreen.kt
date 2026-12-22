@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Brush
@@ -74,6 +75,7 @@ fun SettingsScreen(
     val streamQuality by viewModel.streamQuality.collectAsStateWithLifecycle()
     val lyricsScript by viewModel.lyricsScript.collectAsStateWithLifecycle()
     val contentLanguage by viewModel.contentLanguage.collectAsStateWithLifecycle()
+    val updateCheck by viewModel.updateCheck.collectAsStateWithLifecycle()
     var showLyricsDialog by rememberSaveable { mutableStateOf(false) }
     var showLanguageDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -184,6 +186,18 @@ fun SettingsScreen(
                         context.startActivity(Intent.createChooser(sendIntent, null))
                     }
                 }
+            )
+            SettingsItem(
+                icon = Icons.Default.SystemUpdate,
+                title = "Check for updates",
+                subtitle = when (val s = updateCheck) {
+                    com.watermelon.data.inbox.AppInbox.CheckState.Checking -> "Checking…"
+                    com.watermelon.data.inbox.AppInbox.CheckState.UpToDate -> "You're on the latest version (v$versionName)"
+                    is com.watermelon.data.inbox.AppInbox.CheckState.Available -> "Update available: ${s.version}. Tap to install"
+                    com.watermelon.data.inbox.AppInbox.CheckState.Failed -> "Couldn't check. Tap to try again"
+                    com.watermelon.data.inbox.AppInbox.CheckState.Idle -> "You have v$versionName"
+                },
+                onClick = viewModel::checkForUpdates
             )
             SettingsItem(
                 icon = Icons.Default.Info,

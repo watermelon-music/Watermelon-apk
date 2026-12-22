@@ -304,7 +304,8 @@ fun LibraryScreen(
             },
             onDeletePlaylist = { showDeleteDialog = it },
             onTabSelected = { selectedTab = it; if (it == 1) viewModel.refreshRequests() },
-            blendRequestsIn = blendRequestsIn.filter { it.kind == com.watermelon.domain.model.FriendRequest.Kind.BLEND },
+            // Collaboration invites show here too, so ones cleared from the bell can still be answered.
+            blendRequestsIn = blendRequestsIn,
             blendRequestsOut = blendRequestsOut.filter { it.kind == com.watermelon.domain.model.FriendRequest.Kind.BLEND },
             onRespondBlend = viewModel::respondToBlend,
             onCancelRequest = viewModel::cancelRequest,
@@ -1245,9 +1246,10 @@ private fun BlendTab(
         }
 
         incoming.forEach { r ->
+            val blend = r.kind == com.watermelon.domain.model.FriendRequest.Kind.BLEND
             BlendRequestRow(
-                title = "${r.otherName} wants to Blend",
-                subtitle = "Accept to make a Blend together",
+                title = if (blend) "${r.otherName} wants to Blend" else "${r.otherName} invited you to collaborate",
+                subtitle = if (blend) "Accept to make a Blend together" else "On \"${r.playlistName ?: "a playlist"}\"",
                 primary = "Accept" to { onRespond(r, true) },
                 secondary = "Decline" to { onRespond(r, false) }
             )

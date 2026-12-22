@@ -11,6 +11,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.gotrue.SessionStatus
 import io.github.jan.supabase.gotrue.auth
+import timber.log.Timber
+import io.github.jan.supabase.storage.storage
 import io.github.jan.supabase.gotrue.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
@@ -241,6 +243,30 @@ class AuthRepositoryImpl @Inject constructor(
         }
         refreshTrigger.emit(Unit)
         Unit
+    }
+
+    override suspend fun uploadAvatar(jpeg: ByteArray): Result<String> = runCatching {
+        val uid = getCurrentUserId() ?: throw IllegalStateException("Sign in first")
+        val path = "$uid/avatar.jpg"
+        val bucket = client.storage.from("avatars")
+        try {
+            withContext(Dispatchers.IO) { bucket.upload(path, jpeg, upsert = true) }
+        } catch (e: Exception) {
+            Timber.w(e, "Avatar upload failed")
+            val m = e.message.orEmpty()
+            throw IllegalStateException(
+                when {
+                    "Bucket not found" in m || "not found" in m.lowercase() -> "Photo uploads aren't set up yet. Please try again later."
+                    "row-level security" in m || "Unauthorized" in m || "403" in m -> "Couldn't save your photo (permission). Sign out and in, then try again."
+                    "too large" in m.lowercase() || "413" in m -> "That photo is too big. Pick a smaller one."
+                    else -> "Couldn't upload the photo. Check your connection and try again."
+                }
+            )
+        }
+        // The file name stays the same, so add a version to make every app fetch the new picture.
+        val url = bucket.publicUrl(path) + "?v=" + System.currentTimeMillis()
+        updateAvatar(url).getOrThrow()
+        url
     }
 
     override suspend fun deleteAccount(): Result<Unit> = runCatching {

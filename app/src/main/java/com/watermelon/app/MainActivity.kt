@@ -64,6 +64,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -209,15 +210,40 @@ class MainActivity : ComponentActivity() {
             val updaterScope = rememberCoroutineScope()
             var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-            LaunchedEffect(Unit) {
-                val currentVersion = BuildConfig.VERSION_NAME
-                val info = com.watermelon.app.updater.AppUpdater.checkForUpdate(currentVersion)
-                if (info != null) {
-                    updateInfo = info
-                    showUpdateDialog = true
-                    appInbox.setUpdate(com.watermelon.data.inbox.AppInbox.UpdateNotice(info.version, info.changelog))
-                    com.watermelon.app.updater.UpdateNotifier.notifyOnce(context, info)
+            /** Asks the server for a newer release. [manual] = the user tapped "Check for updates". */
+            suspend fun runUpdateCheck(manual: Boolean) {
+                appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.Checking)
+                val result = com.watermelon.app.updater.AppUpdater.checkForUpdateResult(BuildConfig.VERSION_NAME)
+                val info = result.getOrNull()
+                when {
+                    result.isFailure -> appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.Failed)
+                    info == null -> appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.UpToDate)
+                    else -> {
+                        appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.Available(info.version))
+                        val isNew = updateInfo?.version != info.version
+                        if (isNew) updateInfo = info
+                        if (isNew || manual) showUpdateDialog = true
+                        appInbox.setUpdate(com.watermelon.data.inbox.AppInbox.UpdateNotice(info.version, info.changelog))
+                        com.watermelon.app.updater.UpdateNotifier.notifyOnce(context, info)
+                    }
                 }
+            }
+
+            // Check on launch, again whenever the app comes back to the screen (at most every
+            // 30 minutes), and whenever Settings asks.
+            val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+            LaunchedEffect(lifecycleOwner) {
+                var lastCheck = 0L
+                lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastCheck > 30 * 60_000L) {
+                        lastCheck = now
+                        runUpdateCheck(manual = false)
+                    }
+                }
+            }
+            LaunchedEffect(Unit) {
+                appInbox.checkRequests.collect { runUpdateCheck(manual = true) }
             }
 
             // The bell's "Update available" opens the same dialog.

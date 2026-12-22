@@ -27,6 +27,7 @@ object SupabaseModule {
             defaultSerializer = KotlinXSerializer(Json { ignoreUnknownKeys = true })
             install(Auth)
             install(Postgrest)
+            install(io.github.jan.supabase.storage.Storage)
         }
     }
 }

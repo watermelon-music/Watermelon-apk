@@ -1,23 +1,33 @@
 package com.watermelon.feature.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -25,42 +35,50 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.watermelon.domain.model.Broadcast
 import com.watermelon.domain.model.FriendRequest
+import kotlinx.coroutines.delay
 
 /** Bell in the Home top bar. Shown only when something is waiting: an update, a request or a message. */
 @Composable
@@ -86,64 +104,156 @@ fun InboxBell(snackbarHostState: SnackbarHostState, viewModel: InboxViewModel = 
     }
 
     if (open) {
-        InboxSheet(
+        InboxPopup(
             state = state,
             onUpdate = { open = false; viewModel.openUpdate() },
             onRespond = viewModel::respond,
             onDismissMessage = viewModel::dismiss,
+            onClearAll = viewModel::clearAll,
             onClose = { open = false }
         )
     }
-    // Close the sheet once everything is handled.
-    LaunchedEffect(state.count) { if (state.count == 0) open = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Notifications panel that drops down from the top of the screen. */
 @Composable
-private fun InboxSheet(
+private fun InboxPopup(
     state: InboxState,
     onUpdate: () -> Unit,
     onRespond: (FriendRequest, Boolean) -> Unit,
     onDismissMessage: (Broadcast) -> Unit,
+    onClearAll: () -> Unit,
     onClose: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp
-    ) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            Text("Notifications", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-            Spacer(Modifier.height(12.dp))
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    val visible = remember { MutableTransitionState(false).apply { targetState = true } }
+    var closing by remember { mutableStateOf(false) }
+    fun close() { closing = true; visible.targetState = false }
+    LaunchedEffect(closing, visible.isIdle) { if (closing && visible.isIdle) onClose() }
+
+    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = ::close),
+            contentAlignment = Alignment.TopCenter
         ) {
-            state.update?.let { update ->
-                item(key = "update") {
-                    InboxCard(icon = Icons.Default.SystemUpdate, title = "Update available: v${update.version}",
-                        body = update.notes.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.removePrefix("- ")
-                            ?: "A new version of Watermelon is ready.") {
-                        Button(
-                            onClick = onUpdate,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                        ) { Text("Update") }
-                    }
-                }
-            }
-            items(state.requests, key = { "req_${it.id}" }) { request ->
-                RequestCard(request, busy = request.id in state.busyIds, onRespond = onRespond)
-            }
-            items(state.messages, key = { "msg_${it.id}" }) { msg ->
-                InboxCard(icon = Icons.Default.Campaign, title = "From Watermelon", body = msg.message) {
-                    IconButton(onClick = { onDismissMessage(msg) }) {
-                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            AnimatedVisibility(
+                visibleState = visible,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(260)) { -it / 6 } + scaleIn(tween(260), initialScale = 0.96f),
+                exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { -it / 8 }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                        // Swallow taps so they don't close the panel.
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 16.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                ) {
+                    Column {
+                        // Header
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Notifications", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                                Text(
+                                    if (state.count == 0) "You're all caught up" else "${state.count} new",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.count > 0) {
+                                TextButton(onClick = onClearAll) {
+                                    Icon(Icons.Default.DoneAll, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Clear all", color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            IconButton(onClick = ::close) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+
+                        if (state.count == 0) {
+                            EmptyInbox()
+                            LaunchedEffect(Unit) { delay(1200); close() }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                state.update?.let { update ->
+                                    item(key = "h_update") { SectionLabel("App update") }
+                                    item(key = "update") {
+                                        InboxCard(
+                                            icon = Icons.Default.SystemUpdate,
+                                            title = "Watermelon ${update.version} is ready",
+                                            body = update.notes.lineSequence().map { it.trim().removePrefix("- ").removePrefix("* ") }
+                                                .firstOrNull { it.isNotBlank() && !it.startsWith("#") } ?: "Tap Update to install the new version."
+                                        ) {
+                                            Button(
+                                                onClick = onUpdate,
+                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                            ) { Text("Update") }
+                                        }
+                                    }
+                                }
+                                if (state.requests.isNotEmpty()) {
+                                    item(key = "h_req") { SectionLabel("Requests") }
+                                    items(state.requests, key = { "req_${it.id}" }) { request ->
+                                        RequestCard(request, busy = request.id in state.busyIds, onRespond = onRespond)
+                                    }
+                                }
+                                if (state.messages.isNotEmpty()) {
+                                    item(key = "h_msg") { SectionLabel("Messages") }
+                                    items(state.messages, key = { "msg_${it.id}" }) { msg ->
+                                        InboxCard(icon = Icons.Default.Campaign, title = "From Watermelon", body = msg.message, maxBodyLines = 6) {
+                                            IconButton(onClick = { onDismissMessage(msg) }) {
+                                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp)
+    )
+}
+
+@Composable
+private fun EmptyInbox() {
+    Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Default.NotificationsNone, null, tint = MaterialTheme.colorScheme.primary) }
+        Spacer(Modifier.height(10.dp))
+        Text("All caught up", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+        Text("Nothing new right now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -155,32 +265,35 @@ private fun RequestCard(request: FriendRequest, busy: Boolean, onRespond: (Frien
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(16.dp)
+            .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                Text(request.otherName.trimStart('@').take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
-                if (!request.otherAvatar.isNullOrBlank()) {
-                    AsyncImage(model = request.otherAvatar, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(CircleShape))
+            Box(contentAlignment = Alignment.BottomEnd) {
+                Box(Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                    Text(request.otherName.trimStart('@').take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                    if (!request.otherAvatar.isNullOrBlank()) {
+                        AsyncImage(model = request.otherAvatar, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(46.dp).clip(CircleShape))
+                    }
                 }
+                Box(
+                    Modifier.size(20.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface).padding(2.dp)
+                        .clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) { Icon(if (blend) Icons.Default.Shuffle else Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(11.dp)) }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = if (blend) "${request.otherName} wants to Blend" else "${request.otherName} invited you",
+                    text = if (blend) "${request.otherName} wants to Blend" else "${request.otherName} invited you to collaborate",
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (blend) Icons.Default.Shuffle else Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (blend) "One playlist from both your tastes" else "Add and remove songs in \"${request.playlistName ?: "a playlist"}\"",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = if (blend) "One playlist from both your tastes" else "On \"${request.playlistName ?: "a playlist"}\"",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -189,7 +302,7 @@ private fun RequestCard(request: FriendRequest, busy: Boolean, onRespond: (Frien
                 onClick = { onRespond(request, false) },
                 enabled = !busy,
                 modifier = Modifier.weight(1f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
             ) { Text("Decline", color = MaterialTheme.colorScheme.onSurface) }
             Button(
                 onClick = { onRespond(request, true) },
@@ -205,13 +318,13 @@ private fun RequestCard(request: FriendRequest, busy: Boolean, onRespond: (Frien
 }
 
 @Composable
-private fun InboxCard(icon: ImageVector, title: String, body: String, action: @Composable () -> Unit) {
+private fun InboxCard(icon: ImageVector, title: String, body: String, maxBodyLines: Int = 3, action: @Composable () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(16.dp),
+            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
@@ -219,8 +332,8 @@ private fun InboxCard(icon: ImageVector, title: String, body: String, action: @C
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = maxBodyLines, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
         action()

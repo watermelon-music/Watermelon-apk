@@ -13,6 +13,9 @@ interface AuthRepository {
     suspend fun updateDisplayName(name: String): Result<Unit>
     suspend fun updateUsername(name: String): Result<Unit>
     suspend fun updateAvatar(url: String): Result<Unit>
+
+    /** Uploads a JPEG profile photo to storage, saves it as the avatar and returns its URL. */
+    suspend fun uploadAvatar(jpeg: ByteArray): Result<String>
     suspend fun deleteAccount(): Result<Unit>
     suspend fun refreshUser(): User?
     suspend fun updateUserPlan(plan: String): Result<Unit>

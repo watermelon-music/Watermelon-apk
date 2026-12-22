@@ -154,9 +154,12 @@ fun ProfileScreen(
                         Toast.makeText(context, "No Gmail photo found for this account", Toast.LENGTH_SHORT).show()
                     }
                 },
+                onPhotoPicked = { uri -> viewModel.uploadPhoto(context, uri) },
                 onSave = {
-                    viewModel.saveProfile()
-                    scope.launch { sheetState.hide() }.invokeOnCompletion { showEditSheet = false }
+                    // Close only once it's saved, so a failure stays visible.
+                    viewModel.saveProfile {
+                        scope.launch { sheetState.hide() }.invokeOnCompletion { showEditSheet = false }
+                    }
                 },
                 onDismiss = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion { showEditSheet = false }
@@ -468,6 +471,7 @@ private fun EditProfileSheet(
     onAvatarSelected: (String) -> Unit,
     onAvatarUrlSelected: (String) -> Unit = {},
     onGmailPhotoRequested: () -> Unit = {},
+    onPhotoPicked: (android.net.Uri) -> Unit = {},
     onSave: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -481,7 +485,15 @@ private fun EditProfileSheet(
         Text("Edit Profile", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(24.dp))
         
-        // Avatar Preview Centered
+        val photoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+        ) { uri -> uri?.let(onPhotoPicked) }
+        fun pickPhoto() = photoPicker.launch(
+            androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+
+        // Avatar Preview Centered: tap it to choose a photo
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(100.dp).clip(CircleShape).clickable(enabled = !editState.isUploadingPhoto, onClickLabel = "Choose a photo") { pickPhoto() }) {
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(editState.avatarUrl.ifBlank { "https://api.dicebear.com/10.x/$selectedStyle/svg?seed=$selectedSeed" })
@@ -495,6 +507,23 @@ private fun EditProfileSheet(
                 .clip(CircleShape)
                 .border(2.dp, WatermelonRed, CircleShape)
         )
+            if (editState.isUploadingPhoto) {
+                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp, color = Color.White)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Button(
+            onClick = { pickPhoto() },
+            enabled = !editState.isUploadingPhoto,
+            colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed)
+        ) {
+            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (editState.isUploadingPhoto) "Uploading…" else "Upload your photo")
+        }
         
         Spacer(modifier = Modifier.height(16.dp))
         

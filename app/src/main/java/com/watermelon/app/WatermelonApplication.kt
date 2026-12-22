@@ -50,11 +50,11 @@ class WatermelonApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Before anything syncs: keep each account's likes, history and mixes separate.
-        accountDataGuard.start()
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
+        // Before anything syncs: keep each account's likes, history and mixes separate.
+        accountDataGuard.start()
         Coil.setImageLoader {
             ImageLoader.Builder(this@WatermelonApplication)
                 .crossfade(true)

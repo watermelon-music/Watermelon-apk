@@ -142,6 +142,9 @@ class BlendRepositoryImpl @Inject constructor(
                 val me = authRepository.getCurrentUserId() ?: return@runCatching
                 accountGuard.ensureOwner(me) // taste must come from this account's listening only
                 val blends = myBlends(me)
+                Timber.i("Blend sync: ${blends.size} blends, " + blends.joinToString { b ->
+                    "${b.id.take(8)} deleted=${b.deleted_at != null} myCopy=${b.myPlaylist(me) != null}"
+                })
                 if (blends.none { it.deleted_at == null }) {
                     // Not in any Blend: stop sharing this user's taste.
                     if (blends.isNotEmpty()) runCatching {
@@ -151,7 +154,12 @@ class BlendRepositoryImpl @Inject constructor(
                     return@runCatching
                 }
                 val mine = publishTaste(me, force = force)
-                val owned = playlistRepository.getUserPlaylists().first().map { it.id }.toSet()
+                var owned = playlistRepository.getUserPlaylists().first().map { it.id }.toSet()
+                // The server may have made this user's copy since the playlists were last loaded.
+                if (blends.any { it.deleted_at == null && it.myPlaylist(me)?.let { id -> id !in owned } == true }) {
+                    runCatching { playlistRepository.refresh() }
+                    owned = playlistRepository.getUserPlaylists().first().map { it.id }.toSet()
+                }
 
                 for (blend in blends) {
                     if (blend.deleted_at != null) {
@@ -165,7 +173,9 @@ class BlendRepositoryImpl @Inject constructor(
                         // The friend started this Blend: make this user's own copy.
                         if (mine.isEmpty() && theirs.isEmpty()) continue
                         val partner = profile(partnerId) ?: continue
-                        val playlist = runCatching { buildCopy(blend, me, mine, theirs, partner) }.getOrNull() ?: continue
+                        // The friend's app hasn't shared their taste: the server can still read both.
+                        val playlist = (if (theirs.isEmpty()) playlistRepository.createBlend(partnerId).getOrNull() else null)
+                            ?: runCatching { buildCopy(blend, me, mine, theirs, partner) }.getOrNull() ?: continue
                         setMyCopy(blend, me, playlist.id)
                         continue
                     }

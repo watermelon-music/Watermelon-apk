@@ -58,7 +58,10 @@ class AccountDataGuard @Inject constructor(
     fun start() {
         scope.launch {
             client.auth.sessionStatus.collect { status ->
-                if (status is SessionStatus.Authenticated) status.session.user?.id?.let { ensureOwner(it) }
+                if (status is SessionStatus.Authenticated) status.session.user?.id?.let { id ->
+                    // A new owner restores inside ensureOwner; otherwise fill a phone that has no plays.
+                    if (!ensureOwner(id)) mutex.withLock { restoreHistory(id) }
+                }
             }
         }
     }
@@ -107,10 +110,12 @@ class AccountDataGuard @Inject constructor(
                 order("played_at", Order.DESCENDING)
                 limit(RESTORE_PLAYS.toLong())
             }.decodeList<HistoryRow>()
+            Timber.i("Restore: ${rows.size} plays in this account's history")
             if (rows.isEmpty()) return
             // Oldest first, so the newest play ends up on top everywhere.
             val plays = rows.mapNotNull { row ->
-                val at = row.played_at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+                // Postgres sends "+00:00", which Instant.parse rejects on older Android versions.
+                val at = row.played_at?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
                 at?.let { row to it }
             }.sortedBy { it.second }
             for ((row, at) in plays) {

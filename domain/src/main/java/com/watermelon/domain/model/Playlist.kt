@@ -20,7 +20,23 @@ data class Playlist(
     val shareCount: Long = 0,
     val saveCount: Long = 0,
     val copyCount: Long = 0,
-    val source: PlaylistSource = PlaylistSource.CREATED
+    val source: PlaylistSource = PlaylistSource.CREATED,
+    /** Friends with the invite link can add and remove songs. */
+    val isCollaborative: Boolean = false,
+    /** Invite code for collaborators (owner only). */
+    val collabCode: String? = null,
+    /** Someone else's playlist this user collaborates on. */
+    val isSharedWithMe: Boolean = false
+) : Parcelable
+
+/** A person in a collaborative playlist. */
+@Serializable
+@Parcelize
+data class PlaylistMember(
+    val userId: String,
+    val name: String,
+    val avatarUrl: String?,
+    val isOwner: Boolean
 ) : Parcelable
 
 @Serializable

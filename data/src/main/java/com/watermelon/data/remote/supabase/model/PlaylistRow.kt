@@ -20,8 +20,13 @@ data class PlaylistRow(
     val like_count: Long = 0,
     val creator_display_name: String? = null,
     val source: String? = null,
-    val source_url: String? = null
+    val source_url: String? = null,
+    val is_collaborative: Boolean = false,
+    val collab_code: String? = null
 )
+
+@Serializable
+data class PlaylistCollaboratorRow(val playlist_id: String, val user_id: String)
 
 @Serializable
 data class PlaylistSongRow(

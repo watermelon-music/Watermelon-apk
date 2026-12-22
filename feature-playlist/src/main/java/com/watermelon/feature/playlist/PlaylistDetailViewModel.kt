@@ -27,6 +27,50 @@ class PlaylistDetailViewModel @Inject constructor(
     private val blendRepository: com.watermelon.domain.repository.BlendRepository
 ) : ViewModel() {
 
+    // ── Collaborative playlists ──
+    private val _members = MutableStateFlow<List<com.watermelon.domain.model.PlaylistMember>>(emptyList())
+    val members: StateFlow<List<com.watermelon.domain.model.PlaylistMember>> = _members.asStateFlow()
+
+    private val _isUpdatingCollab = MutableStateFlow(false)
+    val isUpdatingCollab: StateFlow<Boolean> = _isUpdatingCollab.asStateFlow()
+
+    private fun loadMembers(playlist: Playlist) {
+        if (!playlist.isCollaborative) { _members.value = emptyList(); return }
+        viewModelScope.launch {
+            playlistRepository.getMembers(playlist.id).onSuccess { _members.value = it }
+        }
+    }
+
+    /** Owner: turn collaboration on or off (off removes everyone who joined). */
+    fun setCollaborative(enabled: Boolean) {
+        val id = _playlist.value?.id ?: return
+        if (_isUpdatingCollab.value) return
+        viewModelScope.launch {
+            _isUpdatingCollab.value = true
+            playlistRepository.setCollaborative(id, enabled)
+                .onSuccess {
+                    _playlist.value = it
+                    loadMembers(it)
+                    _downloadMessage.value = if (enabled) "Collaborative on · invite friends to add songs" else "Collaborative off · collaborators removed"
+                }
+                .onFailure { _downloadMessage.value = it.message ?: "Couldn't change that. Try again." }
+            _isUpdatingCollab.value = false
+        }
+    }
+
+    /** The invite link friends open to join (owner of a collaborative playlist only). */
+    fun collabInviteLink(): String? = _playlist.value?.let(playlistRepository::collabInviteLink)
+
+    /** Collaborator: leave this playlist; [onLeft] closes the screen. */
+    fun leaveCollaborative(onLeft: () -> Unit) {
+        val id = _playlist.value?.id ?: return
+        viewModelScope.launch {
+            playlistRepository.deletePlaylist(id)
+                .onSuccess { onLeft() }
+                .onFailure { _downloadMessage.value = "Couldn't leave the playlist. Try again." }
+        }
+    }
+
     /** Who this Blend is with (both people's photos), or null for other playlists. */
     private val _blendInfo = MutableStateFlow<com.watermelon.domain.model.BlendInfo?>(null)
     val blendInfo: StateFlow<com.watermelon.domain.model.BlendInfo?> = _blendInfo.asStateFlow()
@@ -121,8 +165,11 @@ class PlaylistDetailViewModel @Inject constructor(
                 .onSuccess { remote ->
                     _playlist.value = remote
                     loadBlendInfo(remote)
+                    loadMembers(remote)
                     val currentUserIdVal = authRepository.getCurrentUserId()
-                    if (remote.ownerId == currentUserIdVal || remote.source == com.watermelon.domain.model.PlaylistSource.PHONE) {
+                    if (remote.ownerId == currentUserIdVal || remote.isSharedWithMe ||
+                        remote.source == com.watermelon.domain.model.PlaylistSource.PHONE
+                    ) {
                         playlistRepository.getUserPlaylists()
                             .map { playlists -> playlists.find { it.id == id } }
                             .collect { local ->

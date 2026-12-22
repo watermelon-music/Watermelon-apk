@@ -24,6 +24,7 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.gotrue.SessionStatus
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -338,6 +339,21 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun deletePlaylist(playlistId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.delete(playlistId); Unit }
+            // A friend's collaborative playlist: leave it instead of deleting it.
+            if (_playlists.value.firstOrNull { it.id == playlistId }?.isSharedWithMe == true) {
+                return@withContext runCatching {
+                    val me = getUserId() ?: throw IllegalStateException("Sign in first")
+                    client.postgrest.from("playlist_collaborators").delete {
+                        filter { eq("playlist_id", playlistId); eq("user_id", me) }
+                    }
+                    val updated = _playlists.value.filter { it.id != playlistId }
+                    _playlists.value = updated
+                    saveLocalCache(updated)
+                    playlistCacheDao.deleteSongsForPlaylist(playlistId)
+                    playlistCacheDao.deletePlaylist(playlistId)
+                    Unit
+                }.onFailure { Timber.e(it, "Leaving playlist $playlistId failed") }
+            }
             runCatching {
                 client.postgrest.from("playlist_songs").delete {
                     filter { eq("playlist_id", playlistId) }
@@ -436,15 +452,118 @@ class PlaylistRepositoryImpl @Inject constructor(
                 order("created_at", Order.DESCENDING)
             }
             .decodeList<PlaylistRow>()
-        return rows.map { row ->
-            val songs = client.postgrest.from("playlist_songs")
+        fun songsOf(id: String) = suspend {
+            client.postgrest.from("playlist_songs")
                 .select {
-                    filter { eq("playlist_id", row.id) }
+                    filter { eq("playlist_id", id) }
                     order("position", Order.ASCENDING)
                 }
                 .decodeList<PlaylistSongRow>()
-            row.toDomain(songs)
         }
+        val own = rows.map { row -> row.toDomain(songsOf(row.id)()) }
+        // Friends' playlists this user collaborates on (empty until the collaboration migration runs).
+        val shared = runCatching {
+            client.postgrest.from("playlist_collaborators")
+                .select { filter { eq("user_id", userId) } }
+                .decodeList<com.watermelon.data.remote.supabase.model.PlaylistCollaboratorRow>()
+                .mapNotNull { c ->
+                    client.postgrest.from("playlists").select { filter { eq("id", c.playlist_id) } }
+                        .decodeList<PlaylistRow>().firstOrNull()
+                }
+                .filter { it.is_collaborative && it.user_id != userId }
+                .map { row -> row.toDomain(songsOf(row.id)()).copy(isSharedWithMe = true, collabCode = null) }
+        }.getOrDefault(emptyList())
+        return own + shared
+    }
+
+    override suspend fun setCollaborative(playlistId: String, enabled: Boolean): Result<Playlist> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (isPhone(playlistId)) throw IllegalStateException("Playlists from your phone can't be collaborative")
+            val playlist = _playlists.value.firstOrNull { it.id == playlistId } ?: throw IllegalStateException("Playlist not found")
+            if (playlist.isSharedWithMe) throw IllegalStateException("Only the owner can change this")
+            val code = if (enabled) playlist.collabCode ?: generateCollabCode() else null
+            try {
+                client.postgrest.from("playlists").update({
+                    set("is_collaborative", enabled)
+                    set("collab_code", code)
+                }) { filter { eq("id", playlistId) } }
+            } catch (e: Exception) {
+                if ((e.message ?: "").contains("is_collaborative") || (e.message ?: "").contains("collab_code")) {
+                    throw IllegalStateException("Collaborative playlists aren't available yet. Please try again later.")
+                }
+                throw e
+            }
+            if (!enabled) {
+                runCatching { client.postgrest.from("playlist_collaborators").delete { filter { eq("playlist_id", playlistId) } } }
+            }
+            val updatedPlaylist = playlist.copy(isCollaborative = enabled, collabCode = code)
+            val updated = _playlists.value.map { if (it.id == playlistId) updatedPlaylist else it }
+            _playlists.value = updated
+            saveLocalCache(updated)
+            updatedPlaylist
+        }.onFailure { Timber.w(it, "setCollaborative failed") }
+    }
+
+    override fun collabInviteLink(playlist: Playlist): String? {
+        val code = playlist.collabCode?.takeIf { playlist.isCollaborative } ?: return null
+        return com.watermelon.data.BuildConfig.WATERMELON_API_URL.trimEnd('/') + "/playlist/${playlist.id}?collab=$code"
+    }
+
+    override suspend fun joinCollaborative(link: String): Result<Playlist> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (playlistId, code) = com.watermelon.domain.importer.PlaylistLinks.collabInvite(link)
+                ?: throw IllegalStateException("That isn't a playlist invite link")
+            getUserId() ?: throw IllegalStateException("Sign in to join this playlist")
+            try {
+                client.postgrest.rpc(
+                    "join_collaborative_playlist",
+                    buildJsonObject {
+                        put("p_playlist", playlistId)
+                        put("p_code", code)
+                    }
+                )
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                throw IllegalStateException(
+                    when {
+                        "no longer valid" in msg -> "This invite link is no longer valid"
+                        "join_collaborative_playlist" in msg -> "Collaborative playlists aren't available yet. Please try again later."
+                        else -> "Couldn't join the playlist. Try again."
+                    }
+                )
+            }
+            refreshPlaylists()
+            _playlists.value.firstOrNull { it.id == playlistId }
+                ?: throw IllegalStateException("Joined, but the playlist couldn't be loaded yet. Pull to refresh.")
+        }.onFailure { Timber.w(it, "joinCollaborative failed") }
+    }
+
+    override suspend fun getMembers(playlistId: String): Result<List<com.watermelon.domain.model.PlaylistMember>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val playlist = _playlists.value.firstOrNull { it.id == playlistId } ?: getPlaylistById(playlistId).getOrThrow()
+            val collaboratorIds = client.postgrest.from("playlist_collaborators")
+                .select { filter { eq("playlist_id", playlistId) } }
+                .decodeList<com.watermelon.data.remote.supabase.model.PlaylistCollaboratorRow>()
+                .map { it.user_id }
+            (listOf(playlist.ownerId) + collaboratorIds).distinct().map { id ->
+                val profile = runCatching {
+                    client.postgrest.from("profiles").select { filter { eq("id", id) } }
+                        .decodeSingleOrNull<MemberProfileRow>()
+                }.getOrNull()
+                com.watermelon.domain.model.PlaylistMember(
+                    userId = id,
+                    name = profile?.display_name?.takeIf { it.isNotBlank() } ?: profile?.username ?: "Watermelon user",
+                    avatarUrl = profile?.avatar_url,
+                    isOwner = id == playlist.ownerId
+                )
+            }
+        }.onFailure { Timber.w(it, "getMembers failed") }
+    }
+
+    private fun generateCollabCode(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        val random = java.security.SecureRandom()
+        return (1..12).map { chars[random.nextInt(chars.length)] }.joinToString("")
     }
 
     private suspend fun refreshPlaylists() {
@@ -500,7 +619,9 @@ class PlaylistRepositoryImpl @Inject constructor(
             shareCount = share_count,
             saveCount = save_count,
             copyCount = copy_count,
-            source = PlaylistSource.resolve(source, description)
+            source = PlaylistSource.resolve(source, description),
+            isCollaborative = is_collaborative,
+            collabCode = collab_code
         )
     }
 
@@ -946,3 +1067,11 @@ class PlaylistRepositoryImpl @Inject constructor(
         updatedAt = kotlin.runCatching { java.time.Instant.parse(updated_at ?: "").toEpochMilli() }.getOrDefault(System.currentTimeMillis())
     )
 }
+
+@kotlinx.serialization.Serializable
+private data class MemberProfileRow(
+    val id: String,
+    val username: String? = null,
+    val display_name: String? = null,
+    val avatar_url: String? = null
+)

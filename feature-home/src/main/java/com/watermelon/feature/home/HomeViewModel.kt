@@ -135,7 +135,7 @@ class HomeViewModel @Inject constructor(
         val song = _selectedSong.value ?: return
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
-        val created = _playlists.value.count { it.source.countsTowardLimit }
+        val created = _playlists.value.count { it.source.countsTowardLimit && !it.isSharedWithMe }
         if (created >= com.watermelon.domain.model.PlaylistSource.CREATED_LIMIT) {
             _addToPlaylistMessage.value = "You can create up to ${com.watermelon.domain.model.PlaylistSource.CREATED_LIMIT} playlists. Imports are unlimited."
             return

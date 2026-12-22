@@ -81,7 +81,7 @@ class LibraryViewModel @Inject constructor(
 
     /** Created + blended playlists are capped at 5; imports never count. */
     val createdCount: StateFlow<Int> = playlists
-        .map { list -> list.count { it.source.countsTowardLimit } }
+        .map { list -> list.count { it.source.countsTowardLimit && !it.isSharedWithMe } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val canCreatePlaylist: StateFlow<Boolean> = createdCount
@@ -132,6 +132,22 @@ class LibraryViewModel @Inject constructor(
      * is already one of the user's own playlists.
      */
     fun addSharedPlaylist(text: String, onReady: (Playlist) -> Unit) {
+        // An invite to a collaborative playlist: join it instead of copying it.
+        PlaylistLinks.collabInvite(text)?.let { (id, _) ->
+            playlists.value.firstOrNull { it.id == id }?.let { onReady(it); return }
+            if (_isAddingShared.value) return
+            viewModelScope.launch {
+                _isAddingShared.value = true
+                playlistRepository.joinCollaborative(text)
+                    .onSuccess { playlist ->
+                        _createMessage.value = "You joined \"${playlist.name}\" · you can add and remove songs"
+                        onReady(playlist)
+                    }
+                    .onFailure { e -> _createMessage.value = e.message ?: "Couldn't join that playlist" }
+                _isAddingShared.value = false
+            }
+            return
+        }
         val (id, code) = PlaylistLinks.sharedPlaylist(text) ?: run {
             _createMessage.value = "That QR code isn't a Watermelon playlist"
             return

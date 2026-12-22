@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -73,7 +75,11 @@ fun PlaylistDetailScreen(
 
     val songs = playlist?.songs ?: emptyList()
     val isPhonePlaylist = playlist?.source == com.watermelon.domain.model.PlaylistSource.PHONE
-    val isOwned = playlist?.ownerId == currentUserId || isPhonePlaylist
+    // The owner, a collaborator (friend's collaborative playlist), or a playlist from the phone can edit songs.
+    val isOwned = playlist?.ownerId == currentUserId || isPhonePlaylist || playlist?.isSharedWithMe == true
+    val isRealOwner = playlist?.ownerId == currentUserId && playlist?.isSharedWithMe != true
+    val members by viewModel.members.collectAsStateWithLifecycle()
+    val isUpdatingCollab by viewModel.isUpdatingCollab.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
     val downloadMessage by viewModel.downloadMessage.collectAsStateWithLifecycle()
@@ -171,6 +177,34 @@ fun PlaylistDetailScreen(
                     onDownloadClick = { viewModel.downloadPlaylist() },
                     showDownload = !isPhonePlaylist
                 )
+            }
+
+            // ── Collaborative: owner controls, or "you're a collaborator" ──
+            playlist?.let { p ->
+                val canBeCollaborative = isRealOwner &&
+                    p.source != com.watermelon.domain.model.PlaylistSource.BLEND &&
+                    p.source != com.watermelon.domain.model.PlaylistSource.PHONE
+                if (canBeCollaborative || p.isSharedWithMe) {
+                    item(key = "collab") {
+                        CollaborativeCard(
+                            playlist = p,
+                            isOwner = canBeCollaborative,
+                            members = members,
+                            isUpdating = isUpdatingCollab,
+                            onToggle = viewModel::setCollaborative,
+                            onInvite = {
+                                viewModel.collabInviteLink()?.let { link ->
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "Add songs to \"${p.name}\" with me on Watermelon 🍉\n$link")
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Invite to playlist"))
+                                }
+                            },
+                            onLeave = { viewModel.leaveCollaborative(onBackClick) }
+                        )
+                    }
+                }
             }
 
             // ── Blend: both people's photos ───────────────────────
@@ -793,5 +827,142 @@ private fun BlendAvatar(url: String?, name: String, size: androidx.compose.ui.un
                 modifier = Modifier.matchParentSize().clip(CircleShape)
             )
         }
+    }
+}
+
+/** Owner: switch, members and invite. Collaborator: who owns it, and Leave. */
+@Composable
+private fun CollaborativeCard(
+    playlist: com.watermelon.domain.model.Playlist,
+    isOwner: Boolean,
+    members: List<com.watermelon.domain.model.PlaylistMember>,
+    isUpdating: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onInvite: () -> Unit,
+    onLeave: () -> Unit
+) {
+    var confirmLeave by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = adaptiveHorizontalPadding(), vertical = WatermelonSpacing.sm),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Collaborative", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    val owner = members.firstOrNull { it.isOwner }?.name
+                    Text(
+                        when {
+                            !isOwner -> "You can add and remove songs" + (owner?.let { " · by $it" } ?: "")
+                            playlist.isCollaborative -> "Friends with the link can add and remove songs"
+                            else -> "Let friends add songs to this playlist"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (isOwner) {
+                    if (isUpdating) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                    } else {
+                        Switch(
+                            checked = playlist.isCollaborative,
+                            onCheckedChange = onToggle,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
+                    }
+                }
+            }
+            if (playlist.isCollaborative || !isOwner) {
+                if (members.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        members.take(6).forEachIndexed { i, m ->
+                            Box(
+                                Modifier
+                                    .padding(start = if (i == 0) 0.dp else 0.dp)
+                                    .offset(x = (-8 * i).dp)
+                                    .size(30.dp)
+                                    .border(2.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(m.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                if (!m.avatarUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = m.avatarUrl,
+                                        contentDescription = m.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.matchParentSize().clip(CircleShape)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (members.size == 1) "Only you so far" else "${members.size} people",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                if (isOwner) {
+                    Button(
+                        onClick = onInvite,
+                        enabled = !isUpdating,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Invite friends", fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { confirmLeave = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Leave playlist", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            shape = com.watermelon.core.designsystem.component.WatermelonDialogShape,
+            title = { Text("Leave \"${playlist.name}\"?") },
+            text = { Text("You won't be able to add songs any more. The playlist stays with its owner.") },
+            confirmButton = {
+                TextButton(onClick = { confirmLeave = false; onLeave() }) {
+                    Text("Leave", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) { Text("Cancel", color = MaterialTheme.colorScheme.primary) }
+            }
+        )
     }
 }

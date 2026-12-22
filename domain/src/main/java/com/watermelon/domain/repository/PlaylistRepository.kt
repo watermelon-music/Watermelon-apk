@@ -35,6 +35,15 @@ interface PlaylistRepository {
     suspend fun importPhonePlaylistFile(uri: String): Result<Pair<Playlist, String>>
     /** Whether the app may look up songs among the phone's music (to match playlist-file entries). */
     fun hasPhoneMusicPermission(): Boolean
+
+    /** Turns collaboration on (creating an invite code) or off (removing all collaborators). */
+    suspend fun setCollaborative(playlistId: String, enabled: Boolean): Result<Playlist>
+    /** The link friends open to join [playlist] as collaborators, or null if it isn't collaborative. */
+    fun collabInviteLink(playlist: Playlist): String?
+    /** Joins the collaborative playlist in an invite [link]; returns it. */
+    suspend fun joinCollaborative(link: String): Result<Playlist>
+    /** Owner and collaborators of [playlistId]. */
+    suspend fun getMembers(playlistId: String): Result<List<com.watermelon.domain.model.PlaylistMember>>
     suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit>
     /** Replaces every song in [playlistId] with [songs], in order (used to refresh Blends). */
     suspend fun replaceSongs(playlistId: String, songs: List<Song>): Result<Int>

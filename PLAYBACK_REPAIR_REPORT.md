@@ -13,7 +13,7 @@ Statuses: **FIXED AND VERIFIED** (seen working on the phone) · **IMPLEMENTED BU
 | 5 | Recommendations / autoplay: music only | IMPLEMENTED BUT NEEDS DEVICE TESTING | All three autoplay sources (YouTube "Up next", daily mix, search engine) and a final check use the music filter (no podcasts, trailers, interviews, vlogs, shorts, hour-long mixes). Unit test `MusicOnlyAutoplayTest`. Not observed over a long autoplay session. |
 | 6 | Blend | IMPLEMENTED BUT NEEDS DEVICE TESTING | Device-first: the phone builds the mix (shared songs first, then alternating, music only, no duplicates), refreshes every 7 days in the background, deletion removes it for both people, both profile photos shown. "From <playlist>" in the player verified. Needs a two-account test. |
 | 7 | Download an entire playlist | FIXED AND VERIFIED | "My top tracks playlist": progress card (total / already downloaded / completed / remaining), finished 5 of 5. Cancel and retry not exercised. |
-| 8 | Collaborative playlists | IMPLEMENTED BUT NOT WORKING YET | Controls sit behind a people icon next to Share (verified on the phone). Owner tested an invite after running the migration: the friend still got "private" and was never added ("Only you so far"). Invite links now carry the code in `?c=` and the server joins on it (`c7b9135`, pushed); cause not confirmed: needs a read-only database check. |
+| 8 | Collaborative playlists | FIXED AND VERIFIED (by the owner) | Owner adds a friend by @username (or invite link) from the people icon next to Share; the owner confirmed it works after running `supabase_people_lookup.sql`. Cause of the earlier "private"/"Only you so far": profiles are readable only by their owner, so friends' profiles came back empty; lookups now go through functions that return public fields only. |
 | 9 | Streaming quality (Auto/Low/Medium/High/Maximum) | FIXED AND VERIFIED | Settings → Streaming quality. Low → itag 139 (48 kbps), Medium → itag 250 (70 kbps), both played. Auto on mobile data, High and Maximum not tested on their own. |
 | 10 | Default music player + Google Assistant | FIXED AND VERIFIED (intents) | Android lists Watermelon in "Open with" for audio; the app never forces itself to be the default. Assistant's play-from-search intent with "Kesariya" found the song and played it. A spoken Assistant request wasn't tested. |
 | 10b | MediaLibraryService (browse from Android Auto, car, watch) | NOT IMPLEMENTED — WITH REASON | Voice "play X on Watermelon" works through the play-from-search intent. The play queue lives in the player screen's ViewModel; a car plays with no screen open, so browsing needs the queue moved into PlaybackService — a rewrite of the just-repaired playback path, and it can't be tested here without Android Auto developer mode and a head unit. |
@@ -34,6 +34,9 @@ Statuses: **FIXED AND VERIFIED** (seen working on the phone) · **IMPLEMENTED BU
 - Playlist header: a nature scene drawn per playlist instead of the 4-cover collage (verified on 5 playlists).
 - No hard-coded server addresses left in app code (manifest keeps the link host, as Android requires).
 - The "cancelled" release runs were cancelled manually from the owner's GitHub account.
+
+- Blend can also be started with a friend's @username.
+- Remaining Library and playlist sheets, dialogs, fields and buttons use the theme colours.
 
 ## Needs the owner
 1. Run `supabase_collaborative_playlists.sql` in Supabase → SQL Editor (the Blend and JioSaavn migrations are already run).

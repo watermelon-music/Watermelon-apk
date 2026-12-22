@@ -41,6 +41,7 @@ object PlaylistLinks {
         val link = findSupportedLink(text) ?: return null
         return when {
             spotifyTarget(link) != null || isSpotifyShortLink(link) -> com.watermelon.domain.model.PlaylistSource.SPOTIFY
+            jioSaavnTarget(link) != null -> com.watermelon.domain.model.PlaylistSource.JIOSAAVN
             link.contains("music.youtube.com") -> com.watermelon.domain.model.PlaylistSource.YTMUSIC
             else -> com.watermelon.domain.model.PlaylistSource.YOUTUBE
         }
@@ -57,12 +58,25 @@ object PlaylistLinks {
 
     fun isSpotifyShortLink(link: String): Boolean = spotifyShort.containsMatchIn(link)
 
+    private val jioSaavn = Regex("""https?://(?:www\.)?jiosaavn\.com/(?:s/)?(featured|playlist|album|song)/[^\s?#]+""")
+
+    /**
+     * JioSaavn (type, token) for a playlist / featured / album / song link, else null. The token
+     * is the link's last path part; "featured" pages are playlists.
+     */
+    fun jioSaavnTarget(link: String): Pair<String, String>? {
+        val m = jioSaavn.find(link) ?: return null
+        val type = if (m.groupValues[1] == "album" || m.groupValues[1] == "song") m.groupValues[1] else "playlist"
+        val token = m.value.trimEnd('/').substringAfterLast('/')
+        return if (token.isBlank()) null else type to token
+    }
+
     /** YouTube playlist id (the `list=` value), else null. */
     fun youTubePlaylistId(link: String): String? = youTubeList.find(link)?.groupValues?.get(1)
 
     /** First importable link inside arbitrary shared text ("Check this out https://…"), else null. */
     fun findSupportedLink(text: String): String? =
-        listOf(spotifyWeb, spotifyShort, youTubeList, spotifyUri)
+        listOf(spotifyWeb, spotifyShort, youTubeList, spotifyUri, jioSaavn)
             .mapNotNull { it.find(text) }
             .minByOrNull { it.range.first }
             ?.value

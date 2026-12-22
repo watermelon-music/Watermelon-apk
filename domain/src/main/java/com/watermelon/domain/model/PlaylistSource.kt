@@ -10,13 +10,14 @@ enum class PlaylistSource(val key: String, val label: String) {
     SPOTIFY("spotify", "Spotify"),
     YOUTUBE("youtube", "YouTube"),
     YTMUSIC("ytmusic", "YouTube Music"),
+    JIOSAAVN("jiosaavn", "JioSaavn"),
     SHARED("shared", "Shared");
 
     /** Created and blended playlists are capped; imports are unlimited. */
     val countsTowardLimit: Boolean get() = this == CREATED || this == BLEND
 
     /** Imported or copied from a friend's QR/link — unlimited. */
-    val isImport: Boolean get() = this == SPOTIFY || this == YOUTUBE || this == YTMUSIC || this == SHARED
+    val isImport: Boolean get() = this == SPOTIFY || this == YOUTUBE || this == YTMUSIC || this == JIOSAAVN || this == SHARED
 
     companion object {
         /** Max created + blended playlists per user. */
@@ -28,8 +29,10 @@ enum class PlaylistSource(val key: String, val label: String) {
          * the column existed or read from the offline cache.
          */
         fun resolve(key: String?, description: String?): PlaylistSource {
-            entries.firstOrNull { it.key == key }?.let { return it }
             val d = description.orEmpty()
+            // Saved as "created" when the database doesn't accept the newer source yet.
+            if (d.startsWith("Imported from JioSaavn")) return JIOSAAVN
+            entries.firstOrNull { it.key == key }?.let { return it }
             return when {
                 d.startsWith("Imported from YouTube Music") -> YTMUSIC
                 d.startsWith("Imported from YouTube") -> YOUTUBE

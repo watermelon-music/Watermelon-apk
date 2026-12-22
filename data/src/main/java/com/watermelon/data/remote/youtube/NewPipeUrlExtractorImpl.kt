@@ -48,7 +48,11 @@ class NewPipeUrlExtractorImpl @Inject constructor(
     }
 
     override fun invalidateCache(sourceUrl: String) {
-        val videoId = extractVideoId(sourceUrl) ?: return
+        // Imported songs ("ytsearch:title artist") are cached under the video they matched.
+        val resolved = if (sourceUrl.startsWith(PlaylistLinks.YT_SEARCH_PREFIX)) {
+            searchMatches[sourceUrl.removePrefix(PlaylistLinks.YT_SEARCH_PREFIX)] ?: return
+        } else sourceUrl
+        val videoId = extractVideoId(resolved) ?: return
         urlCache.remove(videoId)
         Timber.i("Invalidated cache for $videoId")
     }

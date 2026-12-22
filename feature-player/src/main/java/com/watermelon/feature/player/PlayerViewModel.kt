@@ -438,7 +438,8 @@ class PlayerViewModel @Inject constructor(
         isRadioStream: Boolean = false,
         durationMs: Long = 0L,
         radioStation: com.watermelon.domain.model.RadioStation? = null,
-        startPositionMs: Long = 0L
+        startPositionMs: Long = 0L,
+        isRecovery: Boolean = false
     ) {
         currentRadioStation = if (isRadioStream) radioStation else null
         if (isRadioStream && radioStation != null) {
@@ -450,8 +451,9 @@ class PlayerViewModel @Inject constructor(
             }
         }
         currentExtractionJob?.cancel()
-        // A recovery reload keeps counting errors so a song that keeps failing is eventually skipped.
-        if (startPositionMs == 0L) consecutiveErrors = 0
+        // A recovery reload keeps counting errors so a song that keeps failing is eventually
+        // skipped (a retry from 0:00 is still a retry, not a new song).
+        if (!isRecovery) consecutiveErrors = 0
         currentExtractionJob = viewModelScope.launch {
             // Show the new song's details right away, before its stream URL is ready, so the
             // previous song's title/artist/artwork never linger next to the new song.
@@ -543,9 +545,11 @@ class PlayerViewModel @Inject constructor(
 
     private fun playCurrent() {
         val song = internalQueue.getOrNull(currentIndex) ?: return
-        val recoveryPositionMs = pendingResume?.takeIf { it.first == song.id }?.second ?: 0L
+        val recovery = pendingResume?.takeIf { it.first == song.id }
+        val recoveryPositionMs = recovery?.second ?: 0L
         pendingResume = null
         val isRecovery = recoveryPositionMs > 0
+        val isRetry = recovery != null
         val continuePositionMs = pendingContinue?.takeIf { it.first == song.id }?.second ?: 0L
         pendingContinue = null
         val startPositionMs = if (isRecovery) recoveryPositionMs else continuePositionMs
@@ -612,7 +616,8 @@ class PlayerViewModel @Inject constructor(
                 isRadioStream = false,
                 durationMs = song.durationMs,
                 radioStation = null,
-                startPositionMs = startPositionMs
+                startPositionMs = startPositionMs,
+                isRecovery = isRetry
             )
             if (isRecovery) return@launch
             prefetchNextSongUrl()

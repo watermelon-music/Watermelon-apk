@@ -66,10 +66,13 @@ class PlaylistLinkImporter @Inject constructor(
             PlaylistLinks.spotifyTarget(resolved)?.let { (type, id) ->
                 return@runCatching fetchSpotify(type, id).copy(sourceUrl = "https://open.spotify.com/$type/$id")
             }
+            PlaylistLinks.jioSaavnTarget(resolved)?.let { (type, token) ->
+                return@runCatching fetchJioSaavn(type, token, resolved.substringBefore('?'))
+            }
             PlaylistLinks.youTubePlaylistId(resolved)?.let { id ->
                 return@runCatching fetchYouTube(id, isMusic = resolved.contains("music.youtube.com"))
             }
-            throw IllegalArgumentException("Paste a YouTube, YouTube Music or Spotify playlist link")
+            throw IllegalArgumentException("Paste a YouTube, YouTube Music, Spotify or JioSaavn playlist link")
         }
     }
 
@@ -132,6 +135,75 @@ class PlaylistLinkImporter @Inject constructor(
             releaseDate = ""
         )
     }
+
+    // ── JioSaavn ────────────────────────────────────────────────────────────
+
+    /**
+     * Reads a JioSaavn playlist / album / song through the public web API its own site uses
+     * (no key). Songs play via a YouTube match, like Spotify imports.
+     */
+    private fun fetchJioSaavn(type: String, token: String, link: String): ImportedPlaylist {
+        fun page(p: Int): JsonObject {
+            val url = "https://www.jiosaavn.com/api.php?__call=webapi.get&token=$token&type=$type" +
+                "&p=$p&n=100&includeMetaTags=0&ctx=web6dot0&api_version=4&_format=json&_marker=0"
+            return json.parseToJsonElement(get(url)).jsonObject
+        }
+        val first = page(1)
+        val items = mutableListOf<JsonObject>()
+        if (type == "song") {
+            (first["songs"] as? JsonArray).orEmpty().forEach { items += it.jsonObject }
+        } else {
+            (first["list"] as? JsonArray).orEmpty().forEach { items += it.jsonObject }
+            val total = first.string("list_count")?.toIntOrNull() ?: items.size
+            var p = 2
+            while (items.size < total && items.size < MAX_SONGS && p <= 20) {
+                val more = (page(p)["list"] as? JsonArray).orEmpty()
+                if (more.isEmpty()) break
+                more.forEach { items += it.jsonObject }
+                p++
+            }
+        }
+        val music = items.filter { it.string("type") == null || it.string("type") == "song" }
+        val songs = music.mapNotNull { s ->
+            val id = s.string("id") ?: return@mapNotNull null
+            val title = s.string("title")?.htmlDecoded() ?: return@mapNotNull null
+            val info = s["more_info"] as? JsonObject
+            val artists = (info?.path("artistMap", "primary_artists") as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.string("name")?.htmlDecoded() }
+                .orEmpty()
+                .ifEmpty { listOfNotNull(s.string("subtitle")?.substringBefore(" - ")?.htmlDecoded()) }
+            val artist = artists.joinToString(", ")
+            Song(
+                id = "js_$id",
+                title = title,
+                artistId = artist,
+                artistName = artist.ifBlank { "Unknown Artist" },
+                albumId = null,
+                albumName = (info?.get("album") as? kotlinx.serialization.json.JsonPrimitive)?.content?.htmlDecoded(),
+                durationMs = (info?.string("duration")?.toLongOrNull() ?: 0L) * 1000L,
+                coverUrl = s.string("image")?.replace("150x150", "500x500"),
+                audioUrl = PlaylistLinks.YT_SEARCH_PREFIX + "$title $artist".trim(),
+                genre = "",
+                releaseDate = ""
+            )
+        }.distinctBy { it.id }.take(MAX_SONGS)
+        if (songs.isEmpty()) throw IllegalStateException("No songs found in this JioSaavn $type")
+        val name = (if (type == "song") songs.first().title else first.string("title")?.htmlDecoded()) ?: "JioSaavn $type"
+        val by = first.string("subtitle")?.htmlDecoded()?.takeIf { it.isNotBlank() && type == "album" }
+        return ImportedPlaylist(
+            name = name,
+            description = by?.let { "Imported from JioSaavn · $it" } ?: "Imported from JioSaavn",
+            coverUrl = first.string("image")?.replace("150x150", "500x500") ?: songs.first().coverUrl,
+            songs = songs,
+            source = PlaylistSource.JIOSAAVN,
+            sourceUrl = link,
+            skippedNonMusic = items.size - music.size
+        )
+    }
+
+    private fun String.htmlDecoded(): String =
+        replace("&quot;", "\"").replace("&#039;", "'").replace("&apos;", "'")
+            .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
     // ── Spotify ─────────────────────────────────────────────────────────────
 

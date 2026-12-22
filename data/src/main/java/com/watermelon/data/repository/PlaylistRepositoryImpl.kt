@@ -113,6 +113,12 @@ class PlaylistRepositoryImpl @Inject constructor(
                 client.postgrest.from("playlists").insert(payload)
             } else {
                 runCatching { client.postgrest.from("playlists").insert(withSource) }.onFailure { e ->
+                    // A source added after the database's allowed list (supabase_playlist_jiosaavn.sql
+                    // not run yet): save it as "created"; the description still marks it as imported.
+                    if (e.message?.contains("playlists_source_check") == true) {
+                        client.postgrest.from("playlists").insert(payload + mapOf("source" to "created", "source_url" to sourceUrl))
+                        return@onFailure
+                    }
                     // Before supabase_playlist_source.sql is run the column doesn't exist;
                     // save without it (the description still identifies imports/blends).
                     if (e.message?.contains("source") != true) throw e

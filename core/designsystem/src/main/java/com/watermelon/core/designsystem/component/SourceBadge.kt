@@ -29,6 +29,7 @@ fun PlaylistSource.logoRes(): Int? = when (this) {
     PlaylistSource.SPOTIFY -> R.drawable.ic_logo_spotify
     PlaylistSource.YOUTUBE -> R.drawable.ic_logo_youtube
     PlaylistSource.YTMUSIC -> R.drawable.ic_logo_ytmusic
+    PlaylistSource.JIOSAAVN -> R.drawable.ic_logo_jiosaavn
     else -> null
 }
 

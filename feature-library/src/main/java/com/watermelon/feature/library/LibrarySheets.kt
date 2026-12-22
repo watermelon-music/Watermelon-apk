@@ -1,6 +1,7 @@
 package com.watermelon.feature.library
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,7 +59,7 @@ import com.watermelon.core.designsystem.theme.WatermelonSpacing
 import com.watermelon.domain.importer.PlaylistLinks
 import com.watermelon.domain.model.PlaylistSource
 
-private val importSources = listOf(PlaylistSource.SPOTIFY, PlaylistSource.YOUTUBE, PlaylistSource.YTMUSIC)
+private val importSources = listOf(PlaylistSource.SPOTIFY, PlaylistSource.YOUTUBE, PlaylistSource.YTMUSIC, PlaylistSource.JIOSAAVN)
 
 /** "+" menu: Blend · Create playlist · Import playlist. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,7 +95,7 @@ fun NewPlaylistSheet(
             SheetOption(
                 icon = Icons.Filled.Link,
                 title = "Import playlist",
-                subtitle = "Unlimited · from Spotify, YouTube or YouTube Music",
+                subtitle = "Unlimited · Spotify, YouTube, YouTube Music, JioSaavn",
                 onClick = onImport,
                 trailing = {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -165,7 +166,10 @@ fun ImportPlaylistSheet(
             Text("Import playlist", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
 
             // Source logos; the one matching the pasted link lights up.
-            Row(horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.sm),
+                modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())
+            ) {
                 importSources.forEach { src ->
                     val active = detected == src
                     Row(
@@ -209,7 +213,7 @@ fun ImportPlaylistSheet(
                         Text("Importing… big playlists take a few seconds", style = MaterialTheme.typography.bodySmall)
                     }
                     blank -> Text(
-                        "Spotify: public playlists, up to 100 songs · YouTube & YouTube Music: up to 1000 songs",
+                        "Spotify: public playlists, up to 100 songs · YouTube, YouTube Music & JioSaavn: up to 1000 songs",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -38,7 +38,10 @@ class YouTubeStreamHeadersInterceptor : Interceptor {
         // "bytes=START-" or "bytes=START-END" -> START, END?
         val range = request.header("Range")?.removePrefix("bytes=")?.split("-")
         val start = range?.getOrNull(0)?.toLongOrNull() ?: 0L
+        // YouTube now answers 403 to an open-ended "range=0-"; close it at the file's last
+        // byte, which the URL carries as clen.
         val end = range?.getOrNull(1)?.toLongOrNull()
+            ?: url.queryParameter("clen")?.toLongOrNull()?.minus(1)?.takeIf { it >= start }
 
         val newUrl = url.newBuilder()
             .removeAllQueryParameters("range")

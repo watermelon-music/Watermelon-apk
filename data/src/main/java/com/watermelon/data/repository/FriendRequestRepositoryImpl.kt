@@ -30,11 +30,30 @@ class FriendRequestRepositoryImpl @Inject constructor(
     private val _outgoing = MutableStateFlow<List<FriendRequest>>(emptyList())
     override val outgoing: StateFlow<List<FriendRequest>> = _outgoing.asStateFlow()
 
+    private val _notices = MutableStateFlow<List<com.watermelon.domain.model.Notice>>(emptyList())
+    override val notices: StateFlow<List<com.watermelon.domain.model.Notice>> = _notices.asStateFlow()
+
+    override suspend fun clearNotices(ids: List<String>) {
+        if (ids.isEmpty()) return
+        _notices.value = _notices.value.filterNot { it.id in ids }
+        withContext(Dispatchers.IO) {
+            runCatching {
+                client.postgrest.rpc("clear_notices", buildJsonObject {
+                    put("p_ids", kotlinx.serialization.json.JsonArray(ids.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                })
+            }.onFailure { Timber.w(it, "Clear notices failed") }
+        }
+    }
+
     override suspend fun refresh(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (client.auth.currentUserOrNull() == null) {
-                _incoming.value = emptyList(); _outgoing.value = emptyList(); return@runCatching
+                _incoming.value = emptyList(); _outgoing.value = emptyList(); _notices.value = emptyList(); return@runCatching
             }
+            // Separate from requests, so one missing migration doesn't hide the other.
+            runCatching {
+                _notices.value = client.postgrest.rpc("my_notices").decodeList<NoticeRow>().mapNotNull { it.toDomain() }
+            }.onFailure { Timber.w(it, "Notices refresh failed") }
             _incoming.value = load(incoming = true)
             _outgoing.value = load(incoming = false)
         }.onFailure { Timber.w(it, "Friend requests refresh failed") }
@@ -108,6 +127,25 @@ class FriendRequestRepositoryImpl @Inject constructor(
         "Request not found" in msg -> "This request was cancelled"
         "function" in msg || "friend_request" in msg || "PGRST" in msg -> "Requests aren't available yet. Please try again later."
         else -> "Something went wrong. Try again."
+    }
+
+    @Serializable
+    private data class NoticeRow(
+        val id: String,
+        val kind: String,
+        val from_name: String? = null,
+        val from_avatar: String? = null,
+        val playlist_name: String? = null
+    ) {
+        fun toDomain(): com.watermelon.domain.model.Notice? {
+            val k = when (kind) {
+                "blend_deleted" -> com.watermelon.domain.model.Notice.Kind.BLEND_DELETED
+                "collab_left" -> com.watermelon.domain.model.Notice.Kind.COLLAB_LEFT
+                "collab_deleted" -> com.watermelon.domain.model.Notice.Kind.COLLAB_DELETED
+                else -> return null
+            }
+            return com.watermelon.domain.model.Notice(id, k, from_name ?: "Someone", from_avatar, playlist_name)
+        }
     }
 
     @Serializable

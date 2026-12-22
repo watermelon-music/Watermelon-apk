@@ -318,14 +318,15 @@ fun LibraryScreen(
     if (showDeleteDialog != null) {
         AlertDialog(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface, tonalElevation = 0.dp, shape = com.watermelon.core.designsystem.component.WatermelonDialogShape, 
             onDismissRequest = { showDeleteDialog = null },
-            title = { Text("Delete Playlist") },
-            text = { Text("Delete \"${showDeleteDialog?.name}\"? This cannot be undone.") },
+            title = { Text(deleteTitle(showDeleteDialog!!)) },
+            text = { Text(deleteWarning(showDeleteDialog!!)) },
             confirmButton = {
+                val leaving = showDeleteDialog?.isSharedWithMe == true
                 TextButton(onClick = {
                     showDeleteDialog?.let { viewModel.deletePlaylist(it.id) }
                     showDeleteDialog = null
                 }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(if (leaving) "Leave" else "Delete", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -790,7 +791,16 @@ private fun PlaylistList(
                                         onClick = { menuExpanded = false; onShowQr(playlist) }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                        text = {
+                                            Text(
+                                                when {
+                                                    playlist.isSharedWithMe -> "Leave playlist"
+                                                    playlist.source == com.watermelon.domain.model.PlaylistSource.BLEND -> "Delete Blend"
+                                                    else -> "Delete"
+                                                },
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
                                         onClick = { menuExpanded = false; onDeletePlaylist(playlist) }
                                     )
                                 }
@@ -1323,4 +1333,24 @@ private fun BlendRequestRow(
             ) { Text(primary.first) }
         }
     }
+}
+
+private fun deleteTitle(p: Playlist): String = when {
+    p.isSharedWithMe -> "Leave \"${p.name}\"?"
+    p.source == com.watermelon.domain.model.PlaylistSource.BLEND -> "Delete this Blend?"
+    p.isCollaborative -> "Delete shared playlist?"
+    else -> "Delete playlist?"
+}
+
+/** Says exactly who loses what, and who gets told. */
+private fun deleteWarning(p: Playlist): String = when {
+    p.isSharedWithMe ->
+        "You'll lose access and can't add or remove songs any more. The owner and the other collaborators will get a notification."
+    p.source == com.watermelon.domain.model.PlaylistSource.BLEND -> {
+        val friend = p.description?.removePrefix("Blend with ")?.takeIf { it.isNotBlank() && it != p.description } ?: "your friend"
+        "This deletes the Blend for you and $friend. $friend will get a notification. You can start a new Blend later."
+    }
+    p.isCollaborative ->
+        "\"${p.name}\" will be deleted for everyone you invited, and they'll get a notification. This can't be undone."
+    else -> "Delete \"${p.name}\"? This can't be undone."
 }

@@ -109,6 +109,7 @@ fun InboxBell(snackbarHostState: SnackbarHostState, viewModel: InboxViewModel = 
             onUpdate = { open = false; viewModel.openUpdate() },
             onRespond = viewModel::respond,
             onDismissMessage = viewModel::dismiss,
+            onDismissNotice = viewModel::dismissNotice,
             onClearAll = viewModel::clearAll,
             onClose = { open = false }
         )
@@ -122,6 +123,7 @@ private fun InboxPopup(
     onUpdate: () -> Unit,
     onRespond: (FriendRequest, Boolean) -> Unit,
     onDismissMessage: (Broadcast) -> Unit,
+    onDismissNotice: (com.watermelon.domain.model.Notice) -> Unit,
     onClearAll: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -213,6 +215,24 @@ private fun InboxPopup(
                                     item(key = "h_req") { SectionLabel("Requests") }
                                     items(state.requests, key = { "req_${it.id}" }) { request ->
                                         RequestCard(request, busy = request.id in state.busyIds, onRespond = onRespond)
+                                    }
+                                }
+                                if (state.notices.isNotEmpty()) {
+                                    item(key = "h_notice") { SectionLabel("Friends") }
+                                    items(state.notices, key = { "n_${it.id}" }) { n ->
+                                        InboxCard(
+                                            icon = if (n.kind == com.watermelon.domain.model.Notice.Kind.BLEND_DELETED) Icons.Default.Shuffle else Icons.Default.Groups,
+                                            title = n.text,
+                                            body = when (n.kind) {
+                                                com.watermelon.domain.model.Notice.Kind.BLEND_DELETED -> "It's been removed from your Library. Start a new one any time."
+                                                com.watermelon.domain.model.Notice.Kind.COLLAB_LEFT -> "They can't add or remove songs any more."
+                                                com.watermelon.domain.model.Notice.Kind.COLLAB_DELETED -> "The playlist is gone for everyone."
+                                            }
+                                        ) {
+                                            IconButton(onClick = { onDismissNotice(n) }) {
+                                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
                                     }
                                 }
                                 if (state.messages.isNotEmpty()) {

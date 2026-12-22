@@ -104,13 +104,13 @@ class ProfileViewModel @Inject constructor(
         _editState.update { it.copy(username = name) }
     }
 
-    /** Shrinks the picked photo to 512px, uploads it and makes it the profile picture right away. */
-    fun uploadPhoto(context: android.content.Context, uri: android.net.Uri) {
-        if (_editState.value.isUploadingPhoto) return
+    /** Crops [bitmap] to [crop], shrinks it under 50 KB, uploads it and makes it the profile picture. */
+    fun uploadPhoto(bitmap: android.graphics.Bitmap, crop: android.graphics.Rect) {
+        if (_editState.value.isUploadingPhoto) { bitmap.recycle(); return }
         viewModelScope.launch {
             _editState.update { it.copy(isUploadingPhoto = true, error = null) }
-            val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { AvatarImage.toJpeg(context, uri) }.getOrNull()
+            val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                try { runCatching { AvatarImage.encode(bitmap, crop) }.getOrNull() } finally { bitmap.recycle() }
             }
             if (jpeg == null) {
                 _editState.update { it.copy(isUploadingPhoto = false, error = "Couldn't read that photo. Try another one.") }

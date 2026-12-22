@@ -349,6 +349,10 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun deletePlaylist(playlistId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.delete(playlistId); Unit }
+            // Tell the owner / collaborators first (supabase_notices.sql). Never blocks the delete.
+            runCatching {
+                client.postgrest.rpc("notify_playlist_exit", buildJsonObject { put("p_playlist", playlistId) })
+            }.onFailure { Timber.w(it, "notify_playlist_exit failed") }
             // A friend's collaborative playlist: leave it instead of deleting it.
             if (_playlists.value.firstOrNull { it.id == playlistId }?.isSharedWithMe == true) {
                 return@withContext runCatching {

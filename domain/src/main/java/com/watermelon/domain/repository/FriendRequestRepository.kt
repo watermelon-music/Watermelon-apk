@@ -10,6 +10,11 @@ interface FriendRequestRepository {
     /** Pending requests you sent. */
     val outgoing: StateFlow<List<FriendRequest>>
 
+    /** Unread notices (Blend deleted, someone left your playlist, ...). */
+    val notices: StateFlow<List<com.watermelon.domain.model.Notice>>
+
+    suspend fun clearNotices(ids: List<String>)
+
     suspend fun refresh(): Result<Unit>
 
     /** Sends a Blend request to @[username]. */

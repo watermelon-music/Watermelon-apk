@@ -888,8 +888,10 @@ class PlayerViewModel @Inject constructor(
         if (remaining >= 10 || !autoplayEngine.isAutoplayEnabled()) return
         runCatching {
             val excludeIds = internalQueue.map { it.id }.toSet()
-            val batch = mutableListOf<Song>()
-            repeat(10 - remaining) {
+            // Ranked across all sources at once (takes a few seconds; the song keeps playing).
+            val batch = autoplayEngine.buildUpNext(currentSong, excludeIds, 10 - remaining).toMutableList()
+            // Top up one by one only if the ranked pass came back short.
+            repeat(10 - remaining - batch.size) {
                 autoplayEngine.findNextSong(currentSong, excludeIds + batch.map { it.id })?.let { batch.add(it) }
             }
             if (batch.isNotEmpty() && internalQueue.getOrNull(currentIndex)?.id == currentSong.id) {

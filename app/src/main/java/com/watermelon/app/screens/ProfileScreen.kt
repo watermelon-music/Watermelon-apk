@@ -154,7 +154,7 @@ fun ProfileScreen(
                         Toast.makeText(context, "No Gmail photo found for this account", Toast.LENGTH_SHORT).show()
                     }
                 },
-                onPhotoPicked = { uri -> viewModel.uploadPhoto(context, uri) },
+                onPhotoCropped = { bmp, rect -> viewModel.uploadPhoto(bmp, rect) },
                 onSave = {
                     // Close only once it's saved, so a failure stays visible.
                     viewModel.saveProfile {
@@ -471,7 +471,7 @@ private fun EditProfileSheet(
     onAvatarSelected: (String) -> Unit,
     onAvatarUrlSelected: (String) -> Unit = {},
     onGmailPhotoRequested: () -> Unit = {},
-    onPhotoPicked: (android.net.Uri) -> Unit = {},
+    onPhotoCropped: (android.graphics.Bitmap, android.graphics.Rect) -> Unit = { b, _ -> b.recycle() },
     onSave: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -485,9 +485,18 @@ private fun EditProfileSheet(
         Text("Edit Profile", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(24.dp))
         
+        // Picked photo waiting in the crop screen.
+        var cropUri by remember { mutableStateOf<android.net.Uri?>(null) }
+        cropUri?.let { uri ->
+            AvatarCropDialog(
+                uri = uri,
+                onCancel = { cropUri = null },
+                onUpload = { bmp, rect -> cropUri = null; onPhotoCropped(bmp, rect) }
+            )
+        }
         val photoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
-        ) { uri -> uri?.let(onPhotoPicked) }
+        ) { uri -> if (uri != null) cropUri = uri }
         fun pickPhoto() = photoPicker.launch(
             androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)
         )

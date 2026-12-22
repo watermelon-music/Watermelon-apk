@@ -26,9 +26,10 @@ data class InboxState(
     val update: AppInbox.UpdateNotice? = null,
     val requests: List<FriendRequest> = emptyList(),
     val messages: List<Broadcast> = emptyList(),
+    val notices: List<com.watermelon.domain.model.Notice> = emptyList(),
     val busyIds: Set<String> = emptySet()
 ) {
-    val count: Int get() = (if (update != null) 1 else 0) + requests.size + messages.size
+    val count: Int get() = (if (update != null) 1 else 0) + requests.size + messages.size + notices.size
 }
 
 /** Everything behind the bell: app update, Blend/collaboration requests and admin messages. */
@@ -52,15 +53,18 @@ class InboxViewModel @Inject constructor(
 
     private val hidden = combine(inbox.hiddenUpdate, inbox.hiddenRequests, inbox.dismissedMessages) { u, r, m -> Hidden(u, r, m) }
 
+    private val busyAndNotices = combine(busy, requests.notices) { b, n -> b to n }
+
     val state: StateFlow<InboxState> = combine(
-        inbox.update, requests.incoming, broadcasts, hidden, busy
-    ) { update, incoming, all, h, busyIds ->
+        inbox.update, requests.incoming, broadcasts, hidden, busyAndNotices
+    ) { update, incoming, all, h, (busyIds, notices) ->
         val dismissed = h.messages
         InboxState(
             update = update?.takeIf { it.version != h.update },
             requests = incoming.filter { it.id !in h.requests },
             // "[REFRESH]" rows are signals for the app, not messages for people.
             messages = all.filter { it.active && !it.message.startsWith("[") && it.id.toString() !in dismissed },
+            notices = notices,
             busyIds = busyIds
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), InboxState())
@@ -84,8 +88,13 @@ class InboxViewModel @Inject constructor(
 
     fun dismiss(message: Broadcast) = inbox.dismissMessage(message.id.toString())
 
+    fun dismissNotice(notice: com.watermelon.domain.model.Notice) {
+        viewModelScope.launch { requests.clearNotices(listOf(notice.id)) }
+    }
+
     fun clearAll() {
         val s = state.value
+        if (s.notices.isNotEmpty()) viewModelScope.launch { requests.clearNotices(s.notices.map { it.id }) }
         inbox.clearAll(s.update?.version, s.requests.map { it.id }, s.messages.map { it.id.toString() })
         if (s.requests.isNotEmpty()) _message.value = "Cleared. You can still answer requests in Library → Blend."
     }

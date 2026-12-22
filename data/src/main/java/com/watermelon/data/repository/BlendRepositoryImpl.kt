@@ -242,6 +242,12 @@ class BlendRepositoryImpl @Inject constructor(
                 val blend = me?.let { id -> runCatching { myBlends(id) }.getOrDefault(emptyList()) }
                     ?.firstOrNull { it.deleted_at == null && it.myPlaylist(me) == playlistId }
                 if (blend != null && me != null) {
+                    // Tell the friend (bell notice), before the tombstone hides the Blend.
+                    runCatching {
+                        client.postgrest.rpc("notify_playlist_exit", kotlinx.serialization.json.buildJsonObject {
+                            put("p_playlist", kotlinx.serialization.json.JsonPrimitive(playlistId))
+                        })
+                    }.onFailure { Timber.w(it, "Blend notice failed") }
                     // Tombstone first, so the friend's phone removes its copy too.
                     client.postgrest.from("blends").update({
                         set("deleted_at", Instant.now().toString())

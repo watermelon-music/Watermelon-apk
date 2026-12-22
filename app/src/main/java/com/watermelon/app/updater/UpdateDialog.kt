@@ -32,12 +32,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.watermelon.core.designsystem.theme.WatermelonRed
-import com.watermelon.core.designsystem.theme.WatermelonRedDark
 import com.watermelon.core.designsystem.theme.WatermelonSpacing
 
 /**
@@ -61,31 +61,56 @@ fun UpdateDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            // Header band with the app icon
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(WatermelonRed, WatermelonRedDark)))
-                    .padding(vertical = WatermelonSpacing.lg),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Painted header: a watermelon farm scene (one of two, picked per version),
+            // faded to dark at the bottom so the title stays readable.
+            val art = if (info.version.hashCode() % 2 == 0) com.watermelon.app.R.drawable.update_bg_field
+                      else com.watermelon.app.R.drawable.update_bg_stand
+            Box(Modifier.fillMaxWidth().height(200.dp)) {
+                Image(
+                    painter = painterResource(art),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.45f to Color.Black.copy(alpha = 0.10f),
+                            1f to Color.Black.copy(alpha = 0.78f)
+                        )
+                    )
+                )
+                Row(
+                    Modifier.align(Alignment.BottomStart).padding(horizontal = WatermelonSpacing.lg, vertical = WatermelonSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Image(
                         painter = painterResource(com.watermelon.core.designsystem.R.drawable.app_logo),
                         contentDescription = null,
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Color.White)
+                        modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.White)
                     )
-                    Spacer(Modifier.height(WatermelonSpacing.sm))
-                    Text(
-                        "Update available",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    Text(
-                        "v${currentVersion.removePrefix("v")}  →  ${info.version}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            "Update available",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Box(
+                            Modifier
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                "v${currentVersion.removePrefix("v")}  →  ${info.version}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
 

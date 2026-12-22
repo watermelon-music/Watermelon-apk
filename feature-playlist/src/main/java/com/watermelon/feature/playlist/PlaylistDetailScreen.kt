@@ -969,7 +969,7 @@ private fun CollaborativeCard(
             tonalElevation = 0.dp,
             shape = com.watermelon.core.designsystem.component.WatermelonDialogShape,
             title = { Text("Leave \"${playlist.name}\"?") },
-            text = { Text("You won't be able to add songs any more. The playlist stays with its owner.") },
+            text = { Text("You won't be able to add or remove songs any more. The playlist stays with its owner, and they and the other collaborators will get a notification.") },
             confirmButton = {
                 TextButton(onClick = { confirmLeave = false; onLeave() }) {
                     Text("Leave", color = MaterialTheme.colorScheme.error)

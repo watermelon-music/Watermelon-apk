@@ -20,6 +20,7 @@ import com.watermelon.domain.repository.DailyMixRepository
 import com.watermelon.domain.repository.MusicCatalogRepository
 import com.watermelon.domain.repository.UrlExtractorRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import javax.inject.Inject
@@ -100,6 +101,48 @@ class AutoplayRepositoryImpl @Inject constructor(
         }
 
         return null
+    }
+
+    override suspend fun buildUpNext(currentSong: Song, excludeIds: Set<String>, count: Int): List<Song> {
+        if (!isAutoplayEnabled() || count <= 0) return emptyList()
+        fun Song.isMusic() = com.watermelon.domain.importer.MusicFilter.isMusic(title, durationMs)
+        return kotlinx.coroutines.coroutineScope {
+            // Every source at once; each gets up to 25 s (quality over speed, the song is still playing).
+            val youtube = async {
+                kotlinx.coroutines.withTimeoutOrNull(25_000) {
+                    (trackInsights.cached(currentSong.id) ?: trackInsights.load(currentSong))?.upNext
+                }.orEmpty()
+            }
+            val engine = async {
+                kotlinx.coroutines.withTimeoutOrNull(25_000) {
+                    runCatching { recommendationEngine.generateQueue(currentSong, excludeIds + currentSong.id, count = 30) }.getOrNull()
+                }.orEmpty()
+            }
+            val history = runCatching { playHistoryDao.getRecent().first() }.getOrDefault(emptyList())
+            val skips = runCatching { skipDao.getRecent().first() }.getOrDefault(emptyList())
+            val liked = runCatching { userActionDao.getFavorites().first() }.getOrDefault(emptyList())
+            val transitions = runCatching { transitionDao.getFrom(currentSong.id) }.getOrDefault(emptyList())
+
+            // Songs played in the last ~50 plays are left out so the queue stays fresh.
+            val exclude = excludeIds + currentSong.id + history.take(30).map { it.songId }
+            val signals = UpNextRanker.Signals(
+                transitions = transitions.associate { it.toSongId to it.count },
+                likedIds = liked.map { it.songId }.toSet(),
+                artistPlays = history.groupingBy { UpNextRanker.artistKey(it.songArtist) }.eachCount(),
+                skippedIds = skips.map { it.songId }.toSet(),
+                artistSkips = skips.groupingBy { UpNextRanker.artistKey(it.songArtist) }.eachCount()
+            )
+            val dailyMix = dailyMixRepository.dailyMix.value?.songs.orEmpty()
+            UpNextRanker.rank(
+                current = currentSong,
+                youtubeUpNext = youtube.await().filter { it.isMusic() },
+                engine = engine.await().filter { it.isMusic() },
+                dailyMix = dailyMix.filter { it.isMusic() },
+                signals = signals,
+                exclude = exclude,
+                count = count
+            )
+        }
     }
 
     override suspend fun recordPlayStart(song: Song, source: String) {

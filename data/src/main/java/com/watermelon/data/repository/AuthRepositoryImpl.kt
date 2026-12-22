@@ -60,7 +60,7 @@ class AuthRepositoryImpl @Inject constructor(
     private val KEY_AVATAR_URL = "key_avatar_url"
 
     override suspend fun signUp(username: String, email: String, password: String): Result<Unit> = runCatching {
-        client.auth.signUpWith(Email) {
+        client.auth.signUpWith(Email, redirectUrl = authPage("confirmed")) {
             this.email = email
             this.password = password
             this.data = buildJsonObject {
@@ -118,15 +118,19 @@ class AuthRepositoryImpl @Inject constructor(
         Unit
     }
 
+    /** Page on the Watermelon server that people land on from Supabase emails. */
+    private fun authPage(name: String) = "${BuildConfig.WATERMELON_API_URL.trimEnd('/')}/auth/$name"
+
     override suspend fun resetPassword(email: String): Result<Unit> = runCatching {
-        client.auth.resetPasswordForEmail(email)
+        client.auth.resetPasswordForEmail(email, redirectUrl = authPage("reset-password"))
     }
 
     override suspend fun resendVerificationEmail(email: String): Result<Unit> = runCatching {
         val json = "{\"type\":\"signup\",\"email\":\"$email\"}"
         val jsonBody = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         val request = Request.Builder()
-            .url("${BuildConfig.SUPABASE_URL}/auth/v1/resend")
+            .url("${BuildConfig.SUPABASE_URL}/auth/v1/resend?redirect_to=" +
+                java.net.URLEncoder.encode(authPage("confirmed"), "UTF-8"))
             .addHeader("apikey", BuildConfig.SUPABASE_KEY)
             .post(jsonBody)
             .build()

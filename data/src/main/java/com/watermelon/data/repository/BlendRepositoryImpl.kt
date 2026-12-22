@@ -84,7 +84,8 @@ class BlendRepositoryImpl @Inject constructor(
     private val authRepository: AuthRepository,
     private val playlistRepository: PlaylistRepository,
     private val userActionDao: UserActionDao,
-    private val playHistoryDao: PlayHistoryDao
+    private val playHistoryDao: PlayHistoryDao,
+    private val accountGuard: com.watermelon.data.session.AccountDataGuard
 ) : BlendRepository {
 
     private companion object {
@@ -139,6 +140,7 @@ class BlendRepositoryImpl @Inject constructor(
         mutex.withLock {
             runCatching {
                 val me = authRepository.getCurrentUserId() ?: return@runCatching
+                accountGuard.ensureOwner(me) // taste must come from this account's listening only
                 val blends = myBlends(me)
                 if (blends.none { it.deleted_at == null }) {
                     // Not in any Blend: stop sharing this user's taste.
@@ -266,6 +268,10 @@ class BlendRepositoryImpl @Inject constructor(
         }
         prefs.edit().putBoolean(keyWithPartner(blend.id), theirs.isNotEmpty()).apply()
         return playlistRepository.getPlaylistById(playlist.id).getOrDefault(playlist)
+    }
+
+    override suspend fun inviteLink(): String? = authRepository.getCurrentUserId()?.let {
+        com.watermelon.data.BuildConfig.WATERMELON_API_URL.trimEnd('/') + "/blend/$it"
     }
 
     private suspend fun removeDeleted(blend: BlendRow, me: String) {

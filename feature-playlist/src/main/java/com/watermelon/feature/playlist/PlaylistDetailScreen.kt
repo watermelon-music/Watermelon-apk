@@ -122,15 +122,18 @@ fun PlaylistDetailScreen(
                 },
                 actions = {
                     // Playlists from the phone stay on the phone: nothing to share.
-                    if (!isPhonePlaylist) IconButton(onClick = {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "Check out this awesome playlist on Watermelon! 🍉\n\nhttps://watermelon-api-oxx2.onrender.com/playlist/$playlistId"
-                            )
+                    // Collaborators invite through the owner; everyone else shares a link with its code.
+                    if (!isPhonePlaylist && playlist?.isSharedWithMe != true) IconButton(onClick = {
+                        viewModel.shareLink { link ->
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                val text = if (playlist?.source == com.watermelon.domain.model.PlaylistSource.BLEND)
+                                    "Blend your music with mine on Watermelon 🍉\n$link"
+                                else "Listen to \"${playlist?.name ?: "this playlist"}\" on Watermelon 🍉\n$link"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Playlist"))
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share Playlist"))
                     }) {
                         Icon(Icons.Filled.Share, contentDescription = "Share")
                     }

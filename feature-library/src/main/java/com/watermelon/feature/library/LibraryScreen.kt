@@ -269,10 +269,18 @@ fun LibraryScreen(
             },
             onShufflePlaylist = { onPlaylistClick(it) },
             onSharePlaylist = { playlist ->
-                viewModel.sharePlaylist(playlist.id) { code ->
+                if (playlist.source == com.watermelon.domain.model.PlaylistSource.BLEND) {
+                    viewModel.shareBlend { link ->
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Blend your music with mine on Watermelon 🍉\n$link")
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share Blend"))
+                    }
+                } else viewModel.sharePlaylist(playlist.id) { code ->
                     shareMessage = "Share code: $code"
                     val shareText = "Listen to \"${playlist.name}\" on Watermelon 🍉\n" +
-                        "https://watermelon-api-oxx2.onrender.com/playlist/${playlist.id}?c=$code"
+                        viewModel.shareLink(playlist.id, code)
                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, shareText)
@@ -282,7 +290,11 @@ fun LibraryScreen(
                 }
             },
             onEditPlaylist = { showEditDialog = it },
-            onShowQr = { showQrDialog = it },
+            // A QR without the share code would say "private" when scanned, so make sure it has one.
+            onShowQr = { playlist ->
+                if (playlist.shareCode != null) showQrDialog = playlist
+                else viewModel.sharePlaylist(playlist.id) { code -> showQrDialog = playlist.copy(shareCode = code) }
+            },
             onDeletePlaylist = { showDeleteDialog = it },
             onTabSelected = { selectedTab = it },
             tabs = tabs,
@@ -444,8 +456,7 @@ fun LibraryScreen(
 
     showQrDialog?.let { playlist ->
         // The share code lets a friend's scan copy this playlist even though it is private.
-        val deepLink = "https://watermelon-api-oxx2.onrender.com/playlist/${playlist.id}" +
-            (playlist.shareCode?.let { "?c=$it" } ?: "")
+        val deepLink = viewModel.shareLink(playlist.id, playlist.shareCode.orEmpty())
         AlertDialog(
             onDismissRequest = { showQrDialog = null },
             title = { Text("${playlist.name} — QR Code") },

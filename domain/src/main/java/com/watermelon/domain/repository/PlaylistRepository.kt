@@ -35,6 +35,10 @@ interface PlaylistRepository {
     suspend fun importPhonePlaylistFile(uri: String): Result<Pair<Playlist, String>>
     /** Whether the app may look up songs among the phone's music (to match playlist-file entries). */
     fun hasPhoneMusicPermission(): Boolean
+    /** Forgets this account's playlists on the phone (logout / account switch). */
+    suspend fun clearLocalData()
+    /** The link to share [playlistId] using its share [code]. */
+    fun shareLink(playlistId: String, code: String): String
 
     /** Turns collaboration on (creating an invite code) or off (removing all collaborators). */
     suspend fun setCollaborative(playlistId: String, enabled: Boolean): Result<Playlist>

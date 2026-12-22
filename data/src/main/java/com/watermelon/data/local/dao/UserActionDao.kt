@@ -37,6 +37,10 @@ interface UserActionDao {
     @Query("SELECT * FROM user_actions WHERE actionType = 'skip' ORDER BY timestamp DESC LIMIT 50")
     fun getSkips(): Flow<List<UserActionEntity>>
 
+    /** Everything (likes, recents, skips) — used when the account on this phone changes. */
+    @Query("DELETE FROM user_actions")
+    suspend fun clearAll()
+
     @Query("DELETE FROM user_actions WHERE actionType = 'skip'")
     suspend fun clearSkips()
 

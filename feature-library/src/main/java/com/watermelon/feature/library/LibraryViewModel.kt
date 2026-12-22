@@ -176,8 +176,14 @@ class LibraryViewModel @Inject constructor(
     }
 
     /** Invite link a friend opens to Blend with this user. */
-    suspend fun blendInviteLink(): String? =
-        authRepository.getCurrentUserId()?.let { "https://watermelon-api-oxx2.onrender.com/blend/$it" }
+    suspend fun blendInviteLink(): String? = blendRepository.inviteLink()
+
+    /** Sharing a Blend sends the Blend invite, so the friend gets their own copy of it. */
+    fun shareBlend(onLink: (String) -> Unit) {
+        viewModelScope.launch {
+            blendRepository.inviteLink()?.let(onLink) ?: run { _createMessage.value = "Sign in to share a Blend" }
+        }
+    }
 
     private val _isBlending = MutableStateFlow(false)
     val isBlending: StateFlow<Boolean> = _isBlending.asStateFlow()
@@ -278,8 +284,11 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             playlistRepository.sharePlaylist(playlistId)
                 .onSuccess { onResult(it) }
+                .onFailure { _createMessage.value = it.message ?: "Couldn't share that playlist" }
         }
     }
+
+    fun shareLink(playlistId: String, code: String): String = playlistRepository.shareLink(playlistId, code)
 
     fun editPlaylist(playlistId: String, name: String, description: String?) {
         viewModelScope.launch {

@@ -37,6 +37,9 @@ class WatermelonApplication : Application() {
     @Inject
     lateinit var dailyMixRepository: DailyMixRepository
 
+    @Inject
+    lateinit var accountDataGuard: com.watermelon.data.session.AccountDataGuard
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
@@ -47,6 +50,8 @@ class WatermelonApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything syncs: keep each account's likes, history and mixes separate.
+        accountDataGuard.start()
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }

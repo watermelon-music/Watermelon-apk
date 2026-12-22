@@ -93,6 +93,12 @@ class DevicePlaylistStore @Inject constructor(@ApplicationContext private val co
 
     suspend fun delete(id: String) = update { list -> list.filter { it.id != id } }
 
+    /** Removes all phone playlists and their saved covers (the account on this phone changed). */
+    suspend fun clear() {
+        update { emptyList() }
+        runCatching { File(context.filesDir, "phone_art").deleteRecursively() }
+    }
+
     private suspend fun update(change: (List<Playlist>) -> List<Playlist>): List<Playlist> = mutex.withLock {
         val updated = change(_playlists.value)
         _playlists.value = updated

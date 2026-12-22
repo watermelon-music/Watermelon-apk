@@ -19,4 +19,10 @@ interface BlendRepository {
 
     /** Deletes the Blend for both people (each phone removes its own copy). */
     suspend fun delete(playlistId: String): Result<Unit>
+
+    /**
+     * The signed-in user's Blend invite link. Sharing a Blend sends this, so the friend gets their
+     * own copy of the same Blend instead of a link to this user's (private) playlist.
+     */
+    suspend fun inviteLink(): String?
 }

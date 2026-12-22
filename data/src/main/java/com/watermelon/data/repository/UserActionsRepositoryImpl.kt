@@ -27,7 +27,8 @@ import javax.inject.Singleton
 @Singleton
 class UserActionsRepositoryImpl @Inject constructor(
     private val userActionDao: UserActionDao,
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val accountGuard: com.watermelon.data.session.AccountDataGuard
 ) : UserActionsRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -39,6 +40,8 @@ class UserActionsRepositoryImpl @Inject constructor(
         scope.launch {
             client.auth.sessionStatus.collect { status ->
                 if (status is SessionStatus.Authenticated) {
+                    // Never upload another account's likes or history to this one.
+                    accountGuard.ensureOwner(status.session.user?.id)
                     syncUnsynced()
                     pullRemoteFavorites()
                 }

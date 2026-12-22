@@ -38,7 +38,9 @@ import javax.inject.Singleton
 class AuthRepositoryImpl @Inject constructor(
     private val client: SupabaseClient,
     @ApplicationContext private val context: Context,
-    private val httpClient: OkHttpClient
+    private val httpClient: OkHttpClient,
+    // Provider: the guard reaches repositories that themselves use AuthRepository.
+    private val accountGuard: javax.inject.Provider<com.watermelon.data.session.AccountDataGuard>
 ) : AuthRepository {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -111,6 +113,8 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun signOut(): Result<Unit> = runCatching {
         client.auth.signOut()
         prefs.edit().clear().apply()
+        // The next person to sign in on this phone must not see this account's mixes or likes.
+        accountGuard.get().ensureOwner(null)
         Unit
     }
 
@@ -261,6 +265,7 @@ class AuthRepositoryImpl @Inject constructor(
         // .also runs unconditionally so the leak is fixed even when the
         // server-side delete fails (e.g. stale token for already-deleted user).
         kotlin.runCatching { client.auth.signOut() }
+        kotlin.runCatching { accountGuard.get().ensureOwner(null) }
         prefs.edit().clear().apply()
     }
 

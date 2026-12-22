@@ -25,6 +25,8 @@ interface DailyMixRepository {
 
     /** Prunes old history and rebuilds the mix, at most once per calendar day. Never throws. */
     suspend fun refreshIfDue()
+    /** Forgets the mix (the account on this phone changed). */
+    suspend fun clear()
 
     /** Best unplayed mix song to follow [currentSong], preferring the same artist; null if none. */
     fun pickNext(currentSong: Song, excludeIds: Set<String>): Song?

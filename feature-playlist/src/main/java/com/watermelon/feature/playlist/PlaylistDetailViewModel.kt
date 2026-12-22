@@ -58,6 +58,28 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * A link friends can open to get this playlist. Your own playlists get a share code (without
+     * it the server treats the playlist as private); public ones need none.
+     */
+    fun shareLink(onLink: (String) -> Unit) {
+        val p = _playlist.value ?: return
+        viewModelScope.launch {
+            val mine = !p.isSharedWithMe && p.ownerId == authRepository.getCurrentUserId()
+            when {
+                // A Blend is private to each person: share the invite so the friend gets their own copy.
+                mine && p.source == com.watermelon.domain.model.PlaylistSource.BLEND ->
+                    blendRepository.inviteLink()?.let(onLink)
+                        ?: run { _downloadMessage.value = "Sign in to share a Blend" }
+                mine -> playlistRepository.sharePlaylist(p.id)
+                    .onSuccess { code -> onLink(playlistRepository.shareLink(p.id, code)) }
+                    .onFailure { _downloadMessage.value = "Couldn't create a share link. Try again." }
+                p.shareCode != null -> onLink(playlistRepository.shareLink(p.id, p.shareCode!!))
+                else -> _downloadMessage.value = "Only the owner can share this playlist"
+            }
+        }
+    }
+
     /** The invite link friends open to join (owner of a collaborative playlist only). */
     fun collabInviteLink(): String? = _playlist.value?.let(playlistRepository::collabInviteLink)
 

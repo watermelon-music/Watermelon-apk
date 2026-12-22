@@ -126,6 +126,16 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override fun hasPhoneMusicPermission(): Boolean = phoneImporter.hasMusicPermission()
 
+    override suspend fun clearLocalData() = withContext(Dispatchers.IO) {
+        _playlists.value = emptyList()
+        prefs.edit().remove("playlist_cache").apply()
+        runCatching { playlistCacheDao.clearSongs(); playlistCacheDao.clearPlaylists() }
+        phonePlaylists.clear()
+    }
+
+    override fun shareLink(playlistId: String, code: String): String =
+        com.watermelon.data.BuildConfig.WATERMELON_API_URL.trimEnd('/') + "/playlist/$playlistId?c=$code"
+
     override suspend fun refresh(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching { refreshPlaylists() }
     }

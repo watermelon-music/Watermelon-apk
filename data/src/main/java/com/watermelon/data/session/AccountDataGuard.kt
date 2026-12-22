@@ -1,0 +1,146 @@
+package com.watermelon.data.session
+
+import android.content.Context
+import com.watermelon.data.local.dao.PlayHistoryDao
+import com.watermelon.data.local.dao.UserActionDao
+import com.watermelon.data.local.entity.PlayHistoryEntity
+import com.watermelon.data.local.entity.UserActionEntity
+import com.watermelon.data.remote.supabase.model.HistoryRow
+import com.watermelon.domain.autoplay.AutoplayEngine
+import com.watermelon.domain.repository.DailyMixRepository
+import com.watermelon.domain.repository.PlaylistRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.gotrue.SessionStatus
+import io.github.jan.supabase.gotrue.auth
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Order
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import timber.log.Timber
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Provider
+import javax.inject.Singleton
+
+/**
+ * Keeps one account's data from showing up in another. Remembers whose data is on the phone;
+ * on logout, or when a different account signs in, it wipes likes, history, Made for You,
+ * playlists, Blend state and resume points before anything syncs. Downloaded songs and
+ * device settings (theme, streaming quality) stay.
+ */
+@Singleton
+class AccountDataGuard @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val client: SupabaseClient,
+    private val userActionDao: UserActionDao,
+    private val playHistoryDao: PlayHistoryDao,
+    // Providers: these repositories are created lazily, so the guard can be used by any of them.
+    private val autoplayEngine: Provider<AutoplayEngine>,
+    private val dailyMixRepository: Provider<DailyMixRepository>,
+    private val playlistRepository: Provider<PlaylistRepository>
+) {
+    private val prefs = context.getSharedPreferences("account_guard", Context.MODE_PRIVATE)
+    private val mutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Watches sign-ins: a different account wipes the previous one's data. Call once at app start.
+     * Sign-out is handled by AuthRepository.signOut, not here: an expired login also shows as
+     * "not authenticated", and wiping then would lose likes that haven't uploaded yet.
+     */
+    fun start() {
+        scope.launch {
+            client.auth.sessionStatus.collect { status ->
+                if (status is SessionStatus.Authenticated) status.session.user?.id?.let { ensureOwner(it) }
+            }
+        }
+    }
+
+    /**
+     * Makes [userId] the owner of the local data, wiping the previous account's first.
+     * Anything that uploads local data calls this before syncing. Returns true if it wiped.
+     */
+    suspend fun ensureOwner(userId: String?): Boolean = mutex.withLock {
+        val owner = prefs.getString(KEY_OWNER, null)
+        if (owner == userId) return@withLock false
+        // Signing in for the first time on this install keeps what was played while signed out.
+        val wipe = owner != null
+        if (wipe) {
+            Timber.i("Account changed on this phone; clearing the previous account's data")
+            runCatching { userActionDao.clearAll() }.onFailure { Timber.w(it, "Clearing likes/history failed") }
+            runCatching { autoplayEngine.get().clearAll() }.onFailure { Timber.w(it, "Clearing play history failed") }
+            runCatching { dailyMixRepository.get().clear() }
+            runCatching { playlistRepository.get().clearLocalData() }
+            PER_ACCOUNT_PREFS.forEach { name ->
+                context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+            }
+        }
+        prefs.edit().putString(KEY_OWNER, userId).commit()
+        if (userId != null) {
+            if (wipe) runCatching { playlistRepository.get().refresh() }
+            restoreHistory(userId)
+        }
+        wipe
+    }
+
+    /**
+     * After a logout or on a new phone, brings back this account's recent plays from its own
+     * listening history, so Continue Listening and Made for You are this account's again.
+     * Only when the phone has no plays yet: it never mixes into existing history.
+     */
+    private suspend fun restoreHistory(userId: String) {
+        runCatching {
+            if (userActionDao.getRecentlyPlayed().first().isNotEmpty()) return
+            val since = Instant.ofEpochMilli(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(RESTORE_DAYS))
+            val rows = client.postgrest.from("listening_history").select {
+                filter {
+                    eq("user_id", userId)
+                    gte("played_at", since.toString())
+                }
+                order("played_at", Order.DESCENDING)
+                limit(RESTORE_PLAYS.toLong())
+            }.decodeList<HistoryRow>()
+            if (rows.isEmpty()) return
+            // Oldest first, so the newest play ends up on top everywhere.
+            val plays = rows.mapNotNull { row ->
+                val at = row.played_at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+                at?.let { row to it }
+            }.sortedBy { it.second }
+            for ((row, at) in plays) {
+                playHistoryDao.insert(
+                    PlayHistoryEntity(
+                        songId = row.song_id, songTitle = row.title, songArtist = row.artist.orEmpty(),
+                        songCoverUrl = row.cover_url, audioUrl = row.audio_url,
+                        durationPlayedMs = row.duration_ms, source = "restored", playedAt = at
+                    )
+                )
+            }
+            plays.asReversed().distinctBy { it.first.song_id }.take(RESTORE_RECENTS).asReversed().forEach { (row, at) ->
+                userActionDao.insert(
+                    UserActionEntity(
+                        songId = row.song_id, songTitle = row.title, songArtist = row.artist.orEmpty(),
+                        songCoverUrl = row.cover_url, audioUrl = row.audio_url,
+                        actionType = "recent", timestamp = at, syncedToServer = true
+                    )
+                )
+            }
+            dailyMixRepository.get().refreshIfDue()
+            Timber.i("Restored ${plays.size} plays from this account's history")
+        }.onFailure { Timber.w(it, "Restoring listening history failed") }
+    }
+
+    private companion object {
+        const val KEY_OWNER = "owner_user_id"
+        const val RESTORE_DAYS = 14L
+        const val RESTORE_PLAYS = 500
+        const val RESTORE_RECENTS = 50
+        val PER_ACCOUNT_PREFS = listOf("resume_positions", "blends", "watermelon_home_state")
+    }
+}

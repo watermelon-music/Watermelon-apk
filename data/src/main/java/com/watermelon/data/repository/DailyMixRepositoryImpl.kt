@@ -140,6 +140,13 @@ class DailyMixRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun clear() {
+        mutex.withLock {
+            _dailyMix.value = null
+            runCatching { file.delete() }
+        }
+    }
+
     override fun pickNext(currentSong: Song, excludeIds: Set<String>): Song? {
         val candidates = _dailyMix.value?.songs.orEmpty()
             .filter { it.id != currentSong.id && it.id !in excludeIds }

@@ -26,6 +26,12 @@ interface PlaylistCacheDao {
     @Query("DELETE FROM cached_playlist_songs WHERE playlistId = :playlistId")
     suspend fun deleteSongsForPlaylist(playlistId: String)
 
+    @Query("DELETE FROM cached_playlists")
+    suspend fun clearPlaylists()
+
+    @Query("DELETE FROM cached_playlist_songs")
+    suspend fun clearSongs()
+
     @Query("DELETE FROM cached_playlists WHERE id = :playlistId")
     suspend fun deletePlaylist(playlistId: String)
 

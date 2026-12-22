@@ -79,8 +79,8 @@ jobs:
 
       - name: Commit and Push Version Bump
         run: |
-          git config --local user.name "github-actions[bot]"
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "Satyam Pote"
+          git config --local user.email "satyampote9999@gmail.com"
           git add app/build.gradle.kts
           git commit -m "Bump version to v${{ steps.bump.outputs.new_version }} [skip ci]"
           git push

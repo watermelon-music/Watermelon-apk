@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.watermelon.feature.library
 
 import com.watermelon.core.designsystem.component.PlaylistSourceBadge
@@ -660,7 +662,7 @@ private fun PlaylistList(
             verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
             horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
         ) {
-            gridItemsIndexed(playlists) { index, playlist ->
+            gridItemsIndexed(playlists, key = { _, p -> p.id }) { index, playlist ->
                 var menuExpanded by remember { mutableStateOf(false) }
 
                 // One consistent dark card with a soft red edge (the old alternating
@@ -673,6 +675,7 @@ private fun PlaylistList(
 
                 Card(
                     modifier = Modifier
+                        .animateItemPlacement(androidx.compose.animation.core.tween(260))
                         .fillMaxWidth()
                         .pressable(onClickLabel = "Open ${playlist.name}") { onPlaylistClick(playlist) },
                     shape = RoundedCornerShape(16.dp),

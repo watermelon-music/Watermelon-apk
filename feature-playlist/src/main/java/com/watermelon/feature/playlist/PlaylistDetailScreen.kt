@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.watermelon.feature.playlist
 
 import android.content.ClipData
@@ -306,7 +308,13 @@ fun PlaylistDetailScreen(
             }
 
             // ── Song rows with index ─────────────────────────────
-            itemsIndexed(songs) { index, song ->
+            // Stable keys (the same song may appear twice) let rows glide into place on removal.
+            val songKeys = songs.runningFold(emptyMap<String, Int>() to "") { (seen, _), s ->
+                val n = (seen[s.songId] ?: 0) + 1
+                (seen + (s.songId to n)) to "${s.songId}#$n"
+            }.drop(1).map { it.second }
+            itemsIndexed(songs, key = { i, _ -> songKeys[i] }) { index, song ->
+                Box(Modifier.animateItemPlacement(androidx.compose.animation.core.tween(260))) {
                 PlaylistSongItem(
                     index = index + 1,
                     song = song,
@@ -317,6 +325,7 @@ fun PlaylistDetailScreen(
                     },
                     onDelete = if (isOwned) { { songToDelete = song } } else null
                 )
+                }
             }
         }
         }

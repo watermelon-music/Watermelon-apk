@@ -70,10 +70,10 @@ fun WatermelonNavHost(
         navController = navController,
         startDestination = startDestination,
         modifier = modifier,
-        enterTransition = { fadeIn(tween(150)) },
-        exitTransition = { fadeOut(tween(150)) },
-        popEnterTransition = { fadeIn(tween(150)) },
-        popExitTransition = { fadeOut(tween(150)) }
+        enterTransition = { NavMotion.enter(initialState.destination.route, targetState.destination.route) },
+        exitTransition = { NavMotion.exit(initialState.destination.route, targetState.destination.route) },
+        popEnterTransition = { NavMotion.popEnter(initialState.destination.route, targetState.destination.route) },
+        popExitTransition = { NavMotion.popExit(initialState.destination.route, targetState.destination.route) }
     ) {
         composable(Routes.SPLASH) {
             val authViewModel: AuthViewModel = hiltViewModel()
@@ -379,5 +379,51 @@ fun WatermelonNavHost(
                 }
             )
         }
+    }
+}
+
+/**
+ * Screen-change motion: bottom tabs cross-fade, detail screens slide in from the right
+ * (and back out on Back), the player rises from the bottom. Short, eased, never bouncy.
+ */
+private object NavMotion {
+    private const val DURATION = 280
+    private const val FADE = 180
+    private val easing = androidx.compose.animation.core.FastOutSlowInEasing
+    private val tabs = setOf(Routes.HOME, Routes.RADIO, Routes.SEARCH, Routes.LIBRARY)
+    private val sheets = setOf(Routes.PLAYER, Routes.QUEUE)
+
+    private fun base(route: String?) = route?.substringBefore("/")?.substringBefore("?")
+    private fun isTab(route: String?) = base(route) in tabs
+    private fun isSheet(route: String?) = base(route) in sheets
+
+    fun enter(from: String?, to: String?): androidx.compose.animation.EnterTransition = when {
+        isSheet(to) -> androidx.compose.animation.slideInVertically(tween(DURATION, easing = easing)) { it / 3 } +
+            fadeIn(tween(FADE))
+        isTab(from) && isTab(to) -> fadeIn(tween(FADE))
+        else -> androidx.compose.animation.slideInHorizontally(tween(DURATION, easing = easing)) { it / 4 } +
+            fadeIn(tween(FADE, delayMillis = 40))
+    }
+
+    fun exit(from: String?, to: String?): androidx.compose.animation.ExitTransition = when {
+        isSheet(to) -> fadeOut(tween(DURATION), targetAlpha = 0.6f)
+        isTab(from) && isTab(to) -> fadeOut(tween(FADE))
+        else -> androidx.compose.animation.slideOutHorizontally(tween(DURATION, easing = easing)) { -it / 10 } +
+            fadeOut(tween(FADE))
+    }
+
+    fun popEnter(from: String?, to: String?): androidx.compose.animation.EnterTransition = when {
+        isSheet(from) -> fadeIn(tween(DURATION), initialAlpha = 0.6f)
+        isTab(from) && isTab(to) -> fadeIn(tween(FADE))
+        else -> androidx.compose.animation.slideInHorizontally(tween(DURATION, easing = easing)) { -it / 10 } +
+            fadeIn(tween(FADE))
+    }
+
+    fun popExit(from: String?, to: String?): androidx.compose.animation.ExitTransition = when {
+        isSheet(from) -> androidx.compose.animation.slideOutVertically(tween(DURATION, easing = easing)) { it / 3 } +
+            fadeOut(tween(FADE))
+        isTab(from) && isTab(to) -> fadeOut(tween(FADE))
+        else -> androidx.compose.animation.slideOutHorizontally(tween(DURATION, easing = easing)) { it / 4 } +
+            fadeOut(tween(FADE))
     }
 }

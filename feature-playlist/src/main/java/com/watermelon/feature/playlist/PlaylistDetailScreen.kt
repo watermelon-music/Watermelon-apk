@@ -80,6 +80,12 @@ fun PlaylistDetailScreen(
     val isRealOwner = playlist?.ownerId == currentUserId && playlist?.isSharedWithMe != true
     val members by viewModel.members.collectAsStateWithLifecycle()
     val isUpdatingCollab by viewModel.isUpdatingCollab.collectAsStateWithLifecycle()
+    // Collaborative controls live behind the people icon next to Share.
+    val canBeCollaborative = isRealOwner &&
+        playlist?.source != com.watermelon.domain.model.PlaylistSource.BLEND &&
+        playlist?.source != com.watermelon.domain.model.PlaylistSource.PHONE
+    val showCollabButton = playlist != null && (canBeCollaborative || playlist?.isSharedWithMe == true)
+    var showCollab by remember { mutableStateOf(false) }
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
     val downloadMessage by viewModel.downloadMessage.collectAsStateWithLifecycle()
@@ -121,6 +127,25 @@ fun PlaylistDetailScreen(
                     }
                 },
                 actions = {
+                    if (showCollabButton) {
+                        val on = playlist?.isCollaborative == true || playlist?.isSharedWithMe == true
+                        IconButton(onClick = { showCollab = true }) {
+                            BadgedBox(badge = {
+                                if (on && members.size > 1) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ) { Text("${members.size}") }
+                                }
+                            }) {
+                                Icon(
+                                    Icons.Filled.Groups,
+                                    contentDescription = "Collaborators",
+                                    tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
                     // Playlists from the phone stay on the phone: nothing to share.
                     // Collaborators invite through the owner; everyone else shares a link with its code.
                     if (!isPhonePlaylist && playlist?.isSharedWithMe != true) IconButton(onClick = {
@@ -180,34 +205,6 @@ fun PlaylistDetailScreen(
                     onDownloadClick = { viewModel.downloadPlaylist() },
                     showDownload = !isPhonePlaylist
                 )
-            }
-
-            // ── Collaborative: owner controls, or "you're a collaborator" ──
-            playlist?.let { p ->
-                val canBeCollaborative = isRealOwner &&
-                    p.source != com.watermelon.domain.model.PlaylistSource.BLEND &&
-                    p.source != com.watermelon.domain.model.PlaylistSource.PHONE
-                if (canBeCollaborative || p.isSharedWithMe) {
-                    item(key = "collab") {
-                        CollaborativeCard(
-                            playlist = p,
-                            isOwner = canBeCollaborative,
-                            members = members,
-                            isUpdating = isUpdatingCollab,
-                            onToggle = viewModel::setCollaborative,
-                            onInvite = {
-                                viewModel.collabInviteLink()?.let { link ->
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, "Add songs to \"${p.name}\" with me on Watermelon 🍉\n$link")
-                                    }
-                                    context.startActivity(Intent.createChooser(send, "Invite to playlist"))
-                                }
-                            },
-                            onLeave = { viewModel.leaveCollaborative(onBackClick) }
-                        )
-                    }
-                }
             }
 
             // ── Blend: both people's photos ───────────────────────
@@ -344,6 +341,35 @@ fun PlaylistDetailScreen(
                 }
             }
         )
+    }
+
+    if (showCollab && playlist != null) {
+        val p = playlist!!
+        ModalBottomSheet(
+            onDismissRequest = { showCollab = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp
+        ) {
+            Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+                CollaborativeCard(
+                    playlist = p,
+                    isOwner = canBeCollaborative,
+                    members = members,
+                    isUpdating = isUpdatingCollab,
+                    onToggle = viewModel::setCollaborative,
+                    onInvite = {
+                        viewModel.collabInviteLink()?.let { link ->
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Add songs to \"${p.name}\" with me on Watermelon 🍉\n$link")
+                            }
+                            context.startActivity(Intent.createChooser(send, "Invite to playlist"))
+                        }
+                    },
+                    onLeave = { showCollab = false; viewModel.leaveCollaborative(onBackClick) }
+                )
+            }
+        }
     }
 }
 

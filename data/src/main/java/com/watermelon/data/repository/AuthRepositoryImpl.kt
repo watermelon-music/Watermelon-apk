@@ -42,7 +42,9 @@ class AuthRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val httpClient: OkHttpClient,
     // Provider: the guard reaches repositories that themselves use AuthRepository.
-    private val accountGuard: javax.inject.Provider<com.watermelon.data.session.AccountDataGuard>
+    private val accountGuard: javax.inject.Provider<com.watermelon.data.session.AccountDataGuard>,
+    private val listening: javax.inject.Provider<com.watermelon.data.listening.ListeningRepository>,
+    private val librarySync: javax.inject.Provider<com.watermelon.data.cloud.LibrarySync>
 ) : AuthRepository {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -113,6 +115,12 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun signOut(): Result<Unit> = runCatching {
+        // Signing out wipes this account's plays and likes from the phone, and uploads only run
+        // every few hours: send what's left while the login still works. Offline, don't wait long.
+        kotlinx.coroutines.withTimeoutOrNull(SIGN_OUT_UPLOAD_MS) {
+            listening.get().upload().onFailure { Timber.w(it, "Upload before sign-out failed") }
+            librarySync.get().sync()
+        } ?: Timber.w("Upload before sign-out timed out")
         client.auth.signOut()
         prefs.edit().clear().apply()
         // The next person to sign in on this phone must not see this account's mixes or likes.
@@ -492,6 +500,7 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     companion object {
+        const val SIGN_OUT_UPLOAD_MS = 15_000L
         private const val PREFS_NAME = "watermelon_auth"
         private const val KEY_LOGGED_IN = "is_logged_in"
         private const val KEY_EMAIL_VERIFIED = "auth_email_verified"

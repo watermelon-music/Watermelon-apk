@@ -84,7 +84,9 @@ import java.security.MessageDigest
 fun ProfileScreen(
     viewModel: ProfileViewModel,
     onBack: () -> Unit = {},
-    onLogout: () -> Unit = {}
+    onLogout: () -> Unit = {},
+    onOpenRecap: () -> Unit = {},
+    onOpenStats: () -> Unit = {}
 ) {
     LaunchedEffect(Unit) {
         viewModel.refresh()
@@ -208,7 +210,27 @@ fun ProfileScreen(
                 showEditSheet = true
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+            // Recap + stats, worked out on the phone from your own listening.
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.weight(1.4f).clip(RoundedCornerShape(20.dp))
+                        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFFB3123A), Color(0xFF1E7A46))))
+                        .clickable(onClick = onOpenRecap).padding(16.dp)
+                ) {
+                    Text("Your ${RecapViewModel.recapYear()} Recap", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                    Text("Your year in music", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                }
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(onClick = onOpenStats).padding(16.dp)
+                ) {
+                    Text("Listening stats", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text("This week", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
 
             // Combined Stats & Level Progress card
             if (stats != null) {

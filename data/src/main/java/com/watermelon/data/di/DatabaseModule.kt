@@ -30,7 +30,7 @@ object DatabaseModule {
             context,
             AppDatabase::class.java,
             "watermelon.db"
-        ).fallbackToDestructiveMigration().build()
+        ).addMigrations(AppDatabase.MIGRATION_8_9).fallbackToDestructiveMigration().build()
     }
 
     @Provides
@@ -53,6 +53,9 @@ object DatabaseModule {
 
     @Provides
     fun provideSongScoreDao(db: AppDatabase): SongScoreDao = db.songScoreDao()
+
+    @Provides
+    fun provideListeningLogDao(db: AppDatabase): com.watermelon.data.local.dao.ListeningLogDao = db.listeningLogDao()
 
     @Provides
     fun providePlayHistoryDao(db: AppDatabase): PlayHistoryDao = db.playHistoryDao()

@@ -21,4 +21,6 @@ object Routes {
     const val PREMIUM = "premium"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
+    const val LISTENING_STATS = "listening_stats"
+    const val RECAP = "recap"
 }

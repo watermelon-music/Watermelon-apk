@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -63,6 +64,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onLogoutComplete: () -> Unit,
     onNavigateToAbout: () -> Unit = {},
+    onNavigateToStats: () -> Unit = {},
     onNavigateToPremium: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -186,6 +188,12 @@ fun SettingsScreen(
                         context.startActivity(Intent.createChooser(sendIntent, null))
                     }
                 }
+            )
+            SettingsItem(
+                icon = Icons.Default.BarChart,
+                title = "Listening stats",
+                subtitle = "Your week in music, insights and your Recap",
+                onClick = onNavigateToStats
             )
             SettingsItem(
                 icon = Icons.Default.SystemUpdate,

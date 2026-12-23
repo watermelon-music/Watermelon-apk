@@ -41,6 +41,7 @@ class AccountDataGuard @Inject constructor(
     private val client: SupabaseClient,
     private val userActionDao: UserActionDao,
     private val playHistoryDao: PlayHistoryDao,
+    private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
     // Providers: these repositories are created lazily, so the guard can be used by any of them.
     private val autoplayEngine: Provider<AutoplayEngine>,
     private val dailyMixRepository: Provider<DailyMixRepository>,
@@ -80,6 +81,7 @@ class AccountDataGuard @Inject constructor(
             runCatching { userActionDao.clearAll() }.onFailure { Timber.w(it, "Clearing likes/history failed") }
             runCatching { autoplayEngine.get().clearAll() }.onFailure { Timber.w(it, "Clearing play history failed") }
             runCatching { dailyMixRepository.get().clear() }
+            runCatching { listeningLog.clearAll() }
             runCatching { playlistRepository.get().clearLocalData() }
             PER_ACCOUNT_PREFS.forEach { name ->
                 context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
@@ -146,6 +148,6 @@ class AccountDataGuard @Inject constructor(
         const val RESTORE_DAYS = 14L
         const val RESTORE_PLAYS = 500
         const val RESTORE_RECENTS = 50
-        val PER_ACCOUNT_PREFS = listOf("resume_positions", "blends", "watermelon_home_state", "playback_session")
+        val PER_ACCOUNT_PREFS = listOf("resume_positions", "blends", "watermelon_home_state", "playback_session", "listening_log")
     }
 }

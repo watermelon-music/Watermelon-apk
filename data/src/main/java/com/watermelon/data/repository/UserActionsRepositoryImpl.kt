@@ -28,7 +28,8 @@ import javax.inject.Singleton
 class UserActionsRepositoryImpl @Inject constructor(
     private val userActionDao: UserActionDao,
     private val client: SupabaseClient,
-    private val accountGuard: com.watermelon.data.session.AccountDataGuard
+    private val accountGuard: com.watermelon.data.session.AccountDataGuard,
+    private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao
 ) : UserActionsRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -136,6 +137,17 @@ class UserActionsRepositoryImpl @Inject constructor(
         val count = userActionDao.countRecent()
         if (count > 50) userActionDao.trimRecentTo(50)
 
+        // Permanent local log first (stats, Recap, favourite artists); cloud copy below.
+        val listenedMs = if (song.durationMs > 0) listenedDurationMs.coerceIn(0, song.durationMs) else listenedDurationMs.coerceAtLeast(0)
+        val logId = runCatching {
+            listeningLog.insert(
+                com.watermelon.data.local.entity.ListeningLogEntity(
+                    songId = song.id, title = song.title, artist = song.artistName, coverUrl = song.coverUrl,
+                    listenedMs = listenedMs, playedAt = System.currentTimeMillis(), synced = false
+                )
+            )
+        }.onFailure { Timber.w(it, "Local listening log insert failed") }.getOrNull()
+
         val userId = getUserId()
         if (userId != null) {
             runCatching {
@@ -153,6 +165,7 @@ class UserActionsRepositoryImpl @Inject constructor(
                 )
             }.onSuccess {
                 runCatching { userActionDao.markSynced(insertedId) }
+                logId?.let { runCatching { listeningLog.markSynced(listOf(it)) } }
             }.onFailure { Timber.e(it, "Supabase history insert failed") }
         }
     }

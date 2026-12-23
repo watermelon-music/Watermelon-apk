@@ -1,0 +1,55 @@
+package com.watermelon.data.listening
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class ListeningStatsTest {
+    private val zone = ZoneId.of("Asia/Kolkata")
+    private fun at(date: String, hour: Int) = LocalDate.parse(date).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+    private fun play(id: String, artist: String, date: String, hour: Int, min: Long = 3) =
+        Play(id, "Song $id", artist, "cover_$id", min * 60_000, at(date, hour))
+
+    private val plays = listOf(
+        play("a", "DIVINE - Topic", "2026-12-21", 22),
+        play("a", "DIVINE", "2026-12-22", 23),
+        play("b", "DIVINEVEVO", "2026-12-22", 23),
+        play("c", "Arijit Singh", "2026-12-23", 9),
+        play("d", "Arijit Singh, Shreya", "2026-12-25", 21),
+        Play("skip", "Skipped", "X", null, 10_000, at("2026-12-23", 10)),
+        play("old", "Old", "2026-11-01", 10)
+    )
+
+    @Test
+    fun `week totals, top song, top artist and skips ignored`() {
+        val s = ListeningStats.summarize(plays, LocalDate.parse("2026-12-21"), LocalDate.parse("2026-12-27"), zone)
+        assertEquals(5, s.plays)
+        assertEquals(15, s.minutes)
+        assertEquals("a", s.topSongs.first().songId)
+        assertEquals("DIVINE", s.topArtists.first().name)
+        assertEquals(2, s.uniqueArtists)
+        assertEquals(DayPart.NIGHT, s.dayPart)
+        assertEquals(7, s.buckets.size)
+        assertEquals(3, s.longestStreak)
+        assertEquals(4, s.activeDays)
+    }
+
+    @Test
+    fun `monthly buckets for a year`() {
+        val s = ListeningStats.summarize(plays, LocalDate.parse("2026-01-01"), LocalDate.parse("2026-12-31"), zone, monthly = true)
+        assertEquals(12, s.buckets.size)
+        assertEquals(3, s.buckets[10])
+        assertEquals(15, s.buckets[11])
+        assertEquals("old", s.firstPlay?.songId)
+    }
+
+    @Test
+    fun `week of a date runs monday to sunday`() {
+        val (a, b) = ListeningStats.weekOf(LocalDate.parse("2026-12-23"))
+        assertEquals(LocalDate.parse("2026-12-21"), a)
+        assertEquals(LocalDate.parse("2026-12-27"), b)
+        assertTrue(ListeningStats.summarize(emptyList(), a, b, zone).isEmpty)
+    }
+}

@@ -331,6 +331,8 @@ fun WatermelonNavHost(
             ProfileScreen(
                 viewModel = profileViewModel,
                 onBack = { navController.popBackStack() },
+                onOpenRecap = { navController.navigate(Routes.RECAP) },
+                onOpenStats = { navController.navigate(Routes.LISTENING_STATS) },
                 onLogout = {
                     playerViewModel.clearPlayer()
                     navController.navigate(Routes.LOGIN) {
@@ -364,11 +366,21 @@ fun WatermelonNavHost(
                     }
                 },
                 onNavigateToAbout = { navController.navigate(Routes.ABOUT) },
+                onNavigateToStats = { navController.navigate(Routes.LISTENING_STATS) },
                 onNavigateToPremium = { navController.navigate(Routes.PREMIUM) }
             )
         }
         composable(Routes.ABOUT) {
             AboutScreen(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.LISTENING_STATS) {
+            com.watermelon.app.screens.ListeningStatsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenRecap = { navController.navigate(Routes.RECAP) }
+            )
+        }
+        composable(Routes.RECAP) {
+            com.watermelon.app.screens.RecapScreen(onClose = { navController.popBackStack() })
         }
         composable(Routes.CREATE_PLAYLIST) {
             val libraryViewModel: LibraryViewModel = hiltViewModel(navController.getBackStackEntry(Routes.LIBRARY))

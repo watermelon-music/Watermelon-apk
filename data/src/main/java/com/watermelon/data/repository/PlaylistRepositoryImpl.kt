@@ -49,6 +49,7 @@ import javax.inject.Singleton
 class PlaylistRepositoryImpl @Inject constructor(
     private val client: SupabaseClient,
     @ApplicationContext private val context: Context,
+    private val activityLog: com.watermelon.data.listening.ActivityLog,
     private val playlistCacheDao: PlaylistCacheDao,
     private val authRepository: com.watermelon.domain.repository.AuthRepository,
     private val initializer: com.watermelon.data.remote.youtube.NewPipeInitializer,
@@ -147,6 +148,7 @@ class PlaylistRepositoryImpl @Inject constructor(
         source: PlaylistSource,
         sourceUrl: String?
     ): Result<Playlist> = withContext(Dispatchers.IO) {
+        activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.PLAYLIST_CREATE, source.name)
         runCatching {
             val userId = getUserId() ?: throw IllegalStateException("Not authenticated. Please sign in to create playlists.")
             val newId = java.util.UUID.randomUUID().toString()

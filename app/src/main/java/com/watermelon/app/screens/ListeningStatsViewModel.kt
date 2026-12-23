@@ -5,23 +5,64 @@ import androidx.lifecycle.viewModelScope
 import com.watermelon.data.listening.ListeningRepository
 import com.watermelon.data.listening.ListeningStats
 import com.watermelon.data.listening.ListeningSummary
-import com.watermelon.data.listening.Play
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 
+enum class StatsPeriod(val label: String) { WEEK("Week"), MONTH("Month"), YEAR("Year") }
+
 data class StatsUiState(
+    val period: StatsPeriod = StatsPeriod.WEEK,
+    /** 0 = the current week/month/year, 1 = the one before, ... */
+    val back: Int = 0,
     val loading: Boolean = true,
-    val selected: ListeningSummary? = null,
-    /** Newest first: this week, then the 7 before it. */
-    val weeks: List<ListeningSummary> = emptyList(),
-    val topArtistImage: String? = null
-)
+    val summary: ListeningSummary? = null,
+    /** Real artist photos for the top artists, by name. */
+    val artistImages: Map<String, String> = emptyMap()
+) {
+    val from: LocalDate get() = StatsRange.from(period, back)
+    val to: LocalDate get() = StatsRange.to(period, back)
+    val title: String get() = StatsRange.title(period, back)
+    val canGoForward: Boolean get() = back > 0
+}
+
+object StatsRange {
+    private val today get() = LocalDate.now()
+    fun from(p: StatsPeriod, back: Int): LocalDate = when (p) {
+        StatsPeriod.WEEK -> ListeningStats.weekOf(today).first.minusWeeks(back.toLong())
+        StatsPeriod.MONTH -> today.withDayOfMonth(1).minusMonths(back.toLong())
+        StatsPeriod.YEAR -> today.withDayOfYear(1).minusYears(back.toLong())
+    }
+    fun to(p: StatsPeriod, back: Int): LocalDate = from(p, back).let { f ->
+        when (p) {
+            StatsPeriod.WEEK -> f.plusDays(6)
+            StatsPeriod.MONTH -> f.with(TemporalAdjusters.lastDayOfMonth())
+            StatsPeriod.YEAR -> f.with(TemporalAdjusters.lastDayOfYear())
+        }
+    }
+    fun title(p: StatsPeriod, back: Int): String {
+        val f = from(p, back); val t = to(p, back)
+        return when {
+            back == 0 && p == StatsPeriod.WEEK -> "This week"
+            back == 1 && p == StatsPeriod.WEEK -> "Last week"
+            back == 0 && p == StatsPeriod.MONTH -> "This month"
+            back == 0 && p == StatsPeriod.YEAR -> "This year"
+            p == StatsPeriod.WEEK -> "${f.format(DateTimeFormatter.ofPattern("d MMM"))} – ${t.format(DateTimeFormatter.ofPattern("d MMM"))}"
+            p == StatsPeriod.MONTH -> f.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+            else -> f.year.toString()
+        }
+    }
+}
 
 @HiltViewModel
 class ListeningStatsViewModel @Inject constructor(
@@ -30,34 +71,25 @@ class ListeningStatsViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(StatsUiState())
     val state: StateFlow<StatsUiState> = _state.asStateFlow()
-
-    private var plays: List<Play> = emptyList()
+    private var job: Job? = null
 
     init { load() }
 
+    fun setPeriod(p: StatsPeriod) { if (p != _state.value.period) { _state.update { it.copy(period = p, back = 0) }; load() } }
+    fun older() { _state.update { it.copy(back = it.back + 1) }; load() }
+    fun newer() { if (_state.value.back > 0) { _state.update { it.copy(back = it.back - 1) }; load() } }
+
     fun load() {
-        viewModelScope.launch {
+        job?.cancel()
+        job = viewModelScope.launch {
+            val s = _state.value
             _state.update { it.copy(loading = true) }
-            val (thisMonday, _) = ListeningStats.weekOf(LocalDate.now())
-            plays = repository.plays(thisMonday.minusWeeks(WEEKS - 1L))
-            val weeks = (0 until WEEKS).map { i ->
-                val start = thisMonday.minusWeeks(i.toLong())
-                ListeningStats.summarize(plays, start, start.plusDays(6))
-            }
-            _state.update { it.copy(loading = false, weeks = weeks) }
-            select(weeks.first())
-            repository.upload() // copy the latest to the database too
+            val summary = repository.summary(s.from, s.to, monthly = s.period == StatsPeriod.YEAR)
+            _state.update { it.copy(loading = false, summary = summary) }
+            val images = summary.topArtists.take(6).map { a ->
+                async { (repository.artistImage(a.name) ?: a.coverUrl)?.let { a.name to it } }
+            }.awaitAll().filterNotNull().toMap()
+            _state.update { if (it.summary === summary) it.copy(artistImages = images) else it }
         }
     }
-
-    fun select(week: ListeningSummary) {
-        _state.update { it.copy(selected = week, topArtistImage = null) }
-        val artist = week.topArtists.firstOrNull() ?: return
-        viewModelScope.launch {
-            val img = repository.artistImage(artist.name) ?: artist.coverUrl
-            if (_state.value.selected == week) _state.update { it.copy(topArtistImage = img) }
-        }
-    }
-
-    private companion object { const val WEEKS = 8 }
 }

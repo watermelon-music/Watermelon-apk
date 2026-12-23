@@ -1,125 +1,150 @@
 package com.watermelon.data.listening
 
 import android.content.Context
+import com.watermelon.data.cloud.CloudClient
+import com.watermelon.data.cloud.CloudSignedOutException
 import com.watermelon.domain.repository.ArtistRepository
 import com.watermelon.domain.repository.AuthRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.github.jan.supabase.SupabaseClient
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import timber.log.Timber
-import java.time.LocalDate
-import java.time.Instant
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import io.github.jan.supabase.postgrest.rpc
+import timber.log.Timber
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The user's listening. The PHONE records every play first (listening_log); then a small summary
- * per song per day is uploaded to Supabase (listen_days). After a reinstall or on a new phone the
- * summary is downloaded back once, so stats and the Recap keep the whole history.
+ * The user's listening. The PHONE records every play first (listening_log). Every 6 hours (and
+ * when stats or the Recap open) new plays and activity are uploaded to Watermelon's Cloudflare
+ * backend, which keeps them per user and works out stats and the Recap. After a reinstall or on a
+ * new phone the history is downloaded back once.
  */
 @Singleton
 class ListeningRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val client: SupabaseClient,
+    private val cloud: CloudClient,
     private val authRepository: AuthRepository,
     private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
-    private val artistRepository: ArtistRepository
+    private val artistRepository: ArtistRepository,
+    private val activity: ActivityLog
 ) {
     private val mutex = Mutex()
     private val imagePrefs = context.getSharedPreferences("artist_images", Context.MODE_PRIVATE)
     private val logPrefs = context.getSharedPreferences("listening_log", Context.MODE_PRIVATE)
     private val zone: ZoneId get() = ZoneId.systemDefault()
 
-    /** All plays since [since], oldest first (pieces of one play joined). */
+    /** A random id for this install (not a hardware id), so two phones' plays never collide. */
+    private val deviceId: String
+        get() = logPrefs.getString(KEY_DEVICE, null) ?: UUID.randomUUID().toString().also {
+            logPrefs.edit().putString(KEY_DEVICE, it).apply()
+        }
+
+    /** All plays on this phone since [since], oldest first (pieces of one play joined). */
     suspend fun plays(since: LocalDate): List<Play> = withContext(Dispatchers.IO) {
         mutex.withLock { restoreOnce() }
-        val from = since.atStartOfDay(zone).toInstant().toEpochMilli()
-        ListeningStats.mergePieces(listeningLog.since(from).map { Play(it.songId, it.title, it.artist, it.coverUrl, it.listenedMs, it.playedAt) })
+        localPlays(since.atStartOfDay(zone).toInstant().toEpochMilli())
     }
 
+    private suspend fun localPlays(fromMs: Long): List<Play> =
+        ListeningStats.mergePieces(listeningLog.since(fromMs).map { Play(it.songId, it.title, it.artist, it.coverUrl, it.listenedMs, it.playedAt) })
+
     /**
-     * Uploads the summary of every day since the last upload (that day included, since it may have
-     * grown). Safe to repeat. Returns rows sent.
+     * Sends plays and activity since the last upload (one day of overlap, since the latest play
+     * may have grown). The server ignores repeats, so this is safe to call any time.
      */
     suspend fun upload(): Result<Int> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
                 val uid = authRepository.getCurrentUserId() ?: return@runCatching 0
                 restoreOnce()
-                val key = "uploaded_through_$uid"
-                val fromDay = logPrefs.getString(key, null)?.let(LocalDate::parse) ?: LocalDate.now().minusDays(800)
-                val from = fromDay.atStartOfDay(zone).toInstant().toEpochMilli()
-                val plays = ListeningStats.mergePieces(listeningLog.since(from).map { Play(it.songId, it.title, it.artist, it.coverUrl, it.listenedMs, it.playedAt) })
-                    .filter { it.listenedMs >= ListeningStats.MIN_PLAY_MS }
-                val rows = summarizeDays(plays)
-                rows.chunked(1000).forEach { chunk ->
-                    client.postgrest.rpc("upload_listen_days", buildJsonObject { put("p_rows", JsonArray(chunk)) })
+                val key = "cloud_uploaded_at_$uid"
+                val now = System.currentTimeMillis()
+                val since = (logPrefs.getLong(key, 0L) - DAY_MS).coerceAtLeast(now - 89 * DAY_MS)
+                val plays = localPlays(since)
+                var sent = 0
+                plays.chunked(1500).forEach { chunk ->
+                    cloud.post("/v1/listen/upload", buildJsonObject {
+                        put("device_id", deviceId)
+                        put("plays", playsJson(chunk))
+                        if (sent == 0) put("activity", activity.uploadJson())
+                    })
+                    sent += chunk.size
                 }
-                logPrefs.edit().putString(key, LocalDate.now().toString()).apply()
-                Timber.i("Listening: uploaded ${rows.size} day rows")
-                rows.size
-            }.onFailure { Timber.w(it, "Listening upload failed") }
+                if (plays.isEmpty()) {
+                    cloud.post("/v1/listen/upload", buildJsonObject {
+                        put("device_id", deviceId); put("plays", JsonArray(emptyList())); put("activity", activity.uploadJson())
+                    })
+                }
+                logPrefs.edit().putLong(key, now).apply()
+                Timber.i("Cloud: uploaded $sent plays")
+                sent
+            }.onFailure { if (it !is CloudSignedOutException) Timber.w(it, "Cloud upload failed") }
         }
     }
 
-    private fun summarizeDays(plays: List<Play>): List<JsonObject> =
-        plays.groupBy { Instant.ofEpochMilli(it.playedAt).atZone(zone).toLocalDate() to it.songId }
-            .map { (k, ps) ->
-                val parts = ps.groupBy { ListeningStats.dayPart(Instant.ofEpochMilli(it.playedAt).atZone(zone).hour) }
-                    .mapValues { (_, v) -> v.sumOf { it.listenedMs } }
-                val last = ps.last()
-                buildJsonObject {
-                    put("day", k.first.toString())
-                    put("song_id", k.second)
-                    put("title", last.title)
-                    put("artist", last.artist)
-                    ps.lastOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl?.let { put("cover_url", it) }
-                    put("plays", ps.size)
-                    put("ms_morning", parts[DayPart.MORNING] ?: 0L)
-                    put("ms_afternoon", parts[DayPart.AFTERNOON] ?: 0L)
-                    put("ms_evening", parts[DayPart.EVENING] ?: 0L)
-                    put("ms_night", parts[DayPart.NIGHT] ?: 0L)
-                    put("first_at", Instant.ofEpochMilli(ps.first().playedAt).toString())
-                    put("last_at", Instant.ofEpochMilli(last.playedAt + last.listenedMs).toString())
-                }
-            }
+    private fun playsJson(plays: List<Play>): JsonElement = buildJsonArray {
+        plays.forEach { p ->
+            val at = Instant.ofEpochMilli(p.playedAt).atZone(zone)
+            add(buildJsonObject {
+                put("played_at", Instant.ofEpochMilli(p.playedAt).toString())
+                put("day", at.toLocalDate().toString())
+                put("part", ListeningStats.dayPart(at.hour).ordinal)
+                put("song_id", p.songId)
+                put("title", p.title)
+                put("artist", p.artist)
+                p.coverUrl?.let { put("cover_url", it) }
+                put("listened_ms", p.listenedMs)
+                put("skipped", p.listenedMs < ListeningStats.MIN_PLAY_MS)
+            })
+        }
+    }
 
-    /** After a reinstall / on a new phone: brings the uploaded history back into the phone's log, once. */
+    /**
+     * Stats for any range, worked out by the cloud from everything uploaded (all phones, after
+     * reinstalls). Uploads this phone's newest plays first. Falls back to the phone's own copy
+     * when offline. [monthly] = 12 month buckets (Recap), otherwise one bucket per day.
+     */
+    suspend fun summary(from: LocalDate, to: LocalDate, monthly: Boolean): ListeningSummary = withContext(Dispatchers.IO) {
+        upload()
+        runCatching {
+            val path = if (monthly && from.dayOfYear == 1 && to == from.withDayOfYear(from.lengthOfYear()))
+                "/v1/recap?year=${from.year}" else "/v1/stats?from=$from&to=$to"
+            val dto = cloud.json.decodeFromJsonElement(CloudSummary.serializer(), cloud.get(path))
+            dto.toSummary(from, to, monthly)
+        }.onFailure { if (it !is CloudSignedOutException) Timber.w(it, "Cloud stats failed; using this phone's copy") }
+            .getOrElse { ListeningStats.summarize(plays(from), from, to, zone, monthly) }
+    }
+
+    /** After a reinstall / on a new phone: brings the cloud history back into the phone's log, once. */
     private suspend fun restoreOnce() {
         val uid = authRepository.getCurrentUserId() ?: return
-        val key = "restored_days_$uid"
+        val key = "cloud_restored_$uid"
         if (logPrefs.getBoolean(key, false)) return
         runCatching {
-            val earliestLocalDay = listeningLog.since(0).minOfOrNull { it.playedAt }
-                ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: LocalDate.MAX
+            val earliestLocal = listeningLog.since(0).minOfOrNull { it.playedAt } ?: Long.MAX_VALUE
             val out = ArrayList<com.watermelon.data.local.entity.ListeningLogEntity>()
-            var offset = 0L
-            while (true) {
-                val page = client.postgrest.from("listen_days").select {
-                    filter { eq("user_id", uid); lt("day", earliestLocalDay.toString()) }
-                    order("day", Order.ASCENDING)
-                    range(offset, offset + PAGE - 1)
-                }.decodeList<DayRow>()
-                page.forEach { out += it.toLogRows(zone) }
-                if (page.size < PAGE || offset > 200_000) break
-                offset += PAGE
+            var cursor: Int? = 0
+            while (cursor != null) {
+                val page = cloud.json.decodeFromJsonElement(ExportPage.serializer(), cloud.get("/v1/listen/export?cursor=$cursor"))
+                page.rows.forEach { r -> r.toLogRows(zone).filter { it.playedAt < earliestLocal }.forEach(out::add) }
+                cursor = page.next
+                if (out.size > 300_000) break
             }
             out.chunked(500).forEach { listeningLog.insertAll(it) }
             logPrefs.edit().putBoolean(key, true).apply()
-            Timber.i("Listening: restored ${out.size} plays from the database")
-        }.onFailure { Timber.w(it, "Listening restore failed; will retry next time") }
+            Timber.i("Cloud: restored ${out.size} plays")
+        }.onFailure { if (it !is CloudSignedOutException) Timber.w(it, "Cloud restore failed; will retry") }
     }
 
     /** A real photo of [name] (from artist search), remembered on the phone; null if none found. */
@@ -141,9 +166,14 @@ class ListeningRepository @Inject constructor(
         runCatching { artistRepository.searchArtists(name).getOrNull()?.firstOrNull() }.getOrNull()
     }
 
+
     @Serializable
-    private data class DayRow(
-        val day: String,
+    private data class ExportPage(val rows: List<ExportRow> = emptyList(), val next: Int? = null)
+
+    @Serializable
+    private data class ExportRow(
+        val k: String,
+        val period: String,
         val song_id: String,
         val title: String? = null,
         val artist: String? = null,
@@ -154,13 +184,13 @@ class ListeningRepository @Inject constructor(
         val ms_evening: Long = 0,
         val ms_night: Long = 0
     ) {
-        /** One day's summary back to plays: per time of day, its share of the plays. */
+        /** A day (or month) summary back into plays: per time of day, its share of the plays. */
         fun toLogRows(zone: ZoneId): List<com.watermelon.data.local.entity.ListeningLogEntity> {
-            val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return emptyList()
+            val date = runCatching { if (k == "m") LocalDate.parse("$period-15") else LocalDate.parse(period) }.getOrNull() ?: return emptyList()
             val parts = listOf(8 to ms_morning, 14 to ms_afternoon, 18 to ms_evening, 22 to ms_night).filter { it.second > 0 }
             val total = parts.sumOf { it.second }.coerceAtLeast(1)
             return parts.flatMap { (hour, ms) ->
-                val n = (plays.coerceAtLeast(1) * ms / total).toInt().coerceAtLeast(1)
+                val n = (plays.coerceAtLeast(1) * ms / total).toInt().coerceIn(1, 500)
                 (0 until n).map { i ->
                     com.watermelon.data.local.entity.ListeningLogEntity(
                         songId = song_id, title = title.orEmpty(), artist = artist.orEmpty(), coverUrl = cover_url,
@@ -173,7 +203,66 @@ class ListeningRepository @Inject constructor(
         }
     }
 
+    @Serializable
+    private data class CloudSong(val song_id: String, val title: String = "", val artist: String = "", val cover_url: String? = null, val plays: Int = 0, val minutes: Int = 0)
+    @Serializable
+    private data class CloudArtist(val name: String, val cover_url: String? = null, val plays: Int = 0, val minutes: Int = 0, val songs: Int = 0)
+    @Serializable
+    private data class CloudDay(val day: String, val minutes: Int = 0, val plays: Int = 0)
+    @Serializable
+    private data class CloudBusiest(val day: String, val minutes: Int = 0)
+    @Serializable
+    private data class CloudFirst(val song_id: String, val title: String = "", val artist: String = "", val cover_url: String? = null, val at: String? = null)
+
+    @Serializable
+    private data class CloudSummary(
+        val minutes: Int = 0,
+        val plays: Int = 0,
+        val unique_songs: Int = 0,
+        val unique_artists: Int = 0,
+        val active_days: Int = 0,
+        val longest_streak: Int = 0,
+        val top_songs: List<CloudSong> = emptyList(),
+        val top_artists: List<CloudArtist> = emptyList(),
+        val months: List<Int> = emptyList(),
+        val days: List<CloudDay> = emptyList(),
+        val day_part: String? = null,
+        val day_part_share: Map<String, Int> = emptyMap(),
+        val busiest_day: CloudBusiest? = null,
+        val first_song: CloudFirst? = null,
+        val top_five_artist_share: Int = 0,
+        val discovery_share: Int = 0
+    ) {
+        fun toSummary(from: LocalDate, to: LocalDate, monthly: Boolean): ListeningSummary {
+            fun part(s: String?) = when (s) {
+                "morning" -> DayPart.MORNING; "afternoon" -> DayPart.AFTERNOON
+                "evening" -> DayPart.EVENING; "night" -> DayPart.NIGHT; else -> null
+            }
+            val perDay = days.associate { it.day to it.minutes }
+            val buckets = if (monthly) (0 until 12).map { months.getOrElse(it) { 0 } }
+                else generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }.map { perDay[it.toString()] ?: 0 }.toList()
+            return ListeningSummary(
+                from = from, to = to, minutes = minutes, plays = plays, uniqueSongs = unique_songs, uniqueArtists = unique_artists,
+                activeDays = active_days, longestStreak = longest_streak,
+                topSongs = top_songs.map { RankedSong(it.song_id, it.title, it.artist, it.cover_url, it.plays, it.minutes) },
+                topArtists = top_artists.map { RankedArtist(it.name, it.cover_url, it.plays, it.minutes, it.songs) },
+                buckets = buckets,
+                dayPart = part(day_part),
+                dayPartShare = DayPart.values().associateWith { p -> day_part_share[p.name.lowercase()] ?: 0 },
+                busiestDay = busiest_day?.let { runCatching { LocalDate.parse(it.day) }.getOrNull() },
+                busiestDayMinutes = busiest_day?.minutes ?: 0,
+                firstPlay = first_song?.let { f ->
+                    Play(f.song_id, f.title, f.artist, f.cover_url, 0, f.at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0)
+                },
+                topFiveArtistShare = top_five_artist_share,
+                discoveryShare = discovery_share
+            )
+        }
+    }
+
     private companion object {
         const val PAGE = 1000
+        const val DAY_MS = 86_400_000L
+        const val KEY_DEVICE = "device_id"
     }
 }

@@ -66,7 +66,8 @@ class DownloadRepositoryImpl @Inject constructor(
     private val downloadDao: DownloadDao,
     private val urlExtractor: UrlExtractorRepository,
     private val audioCache: AudioCacheHolder,
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val activityLog: com.watermelon.data.listening.ActivityLog
 ) : DownloadRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -99,6 +100,7 @@ class DownloadRepositoryImpl @Inject constructor(
         var queued = 0
         var already = 0
         val unique = songs.distinctBy { it.id }
+        unique.forEach { activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.DOWNLOAD, it.artistName) }
         queueMutex.withLock {
             for (song in unique) {
                 val state = _downloadStates.value[song.id]

@@ -37,8 +37,12 @@ class SearchViewModel @Inject constructor(
     private val musicCatalogRepository: MusicCatalogRepository,
     private val playlistRepository: PlaylistRepository,
     private val artistRepository: ArtistRepository,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val activityLog: com.watermelon.data.listening.ActivityLog
 ) : ViewModel() {
+
+    /** A search counts once the user stops typing for 2 s (so "rad", "radi"... don't). */
+    private var searchCountJob: kotlinx.coroutines.Job? = null
 
     val isPremium: StateFlow<Boolean> = authRepository.getCurrentUser()
         .map { user -> user?.plan != null && user.plan != SubscriptionPlan.FREE }
@@ -130,6 +134,12 @@ class SearchViewModel @Inject constructor(
 
     fun onQueryChange(newQuery: String) {
         _query.update { newQuery }
+        searchCountJob?.cancel()
+        val term = newQuery.trim()
+        if (term.length >= 2) searchCountJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(2000)
+            activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.SEARCH, term)
+        }
     }
 
     fun onAddToPlaylistClick(song: Song) {

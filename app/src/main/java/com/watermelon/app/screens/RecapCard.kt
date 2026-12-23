@@ -50,7 +50,7 @@ import androidx.compose.ui.unit.sp
  * spinning logo and two actions, Play your Recap and Listening stats.
  */
 @Composable
-fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: () -> Unit, modifier: Modifier = Modifier) {
+fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: (() -> Unit)?, modifier: Modifier = Modifier) {
     val t = rememberInfiniteTransition(label = "recapCard")
     val drift by t.animateFloat(0f, 1f, infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
     val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(16000, easing = LinearEasing)), label = "spin")
@@ -96,7 +96,7 @@ fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: () -> Unit, modifier: Modifi
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Pill(Icons.Default.PlayArrow, "Play your Recap", Color.White, Color.Black, Modifier.weight(1.2f), onOpenRecap)
-                Pill(Icons.Default.BarChart, "Stats", Color.White.copy(alpha = 0.18f), Color.White, Modifier.weight(0.8f), onOpenStats)
+                onOpenStats?.let { Pill(Icons.Default.BarChart, "Stats", Color.White.copy(alpha = 0.18f), Color.White, Modifier.weight(0.8f), it) }
             }
         }
     }

@@ -37,7 +37,8 @@ class RecapViewModel @Inject constructor(
             val year = recapYear()
             val from = LocalDate.of(year, 1, 1)
             val to = LocalDate.of(year, 12, 31)
-            val summary = ListeningStats.summarize(repository.plays(from), from, to, monthly = true)
+            // Worked out by the cloud from everything uploaded; the phone's own copy if offline.
+            val summary = repository.summary(from, to, monthly = true)
             _state.value = RecapUiState(loading = false, year = year, summary = summary)
             val images = summary.topArtists.take(5).map { a -> async { repository.artistImage(a.name)?.let { a.name to it } } }
                 .awaitAll().filterNotNull().toMap()

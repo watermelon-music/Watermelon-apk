@@ -22,7 +22,8 @@ import javax.inject.Singleton
 @Singleton
 class RadioStationRepositoryImpl @Inject constructor(
     private val dao: RadioStationDao,
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val activityLog: com.watermelon.data.listening.ActivityLog
 ) : RadioStationRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -76,6 +77,7 @@ class RadioStationRepositoryImpl @Inject constructor(
     }
 
     override suspend fun recordRecentlyPlayed(station: RadioStation) {
+        activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.RADIO, station.name.orEmpty())
         dao.insertStation(station.toEntity("recent"))
         dao.trimRecentTo(50)
     }

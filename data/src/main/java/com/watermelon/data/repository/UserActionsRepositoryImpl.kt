@@ -29,7 +29,8 @@ class UserActionsRepositoryImpl @Inject constructor(
     private val userActionDao: UserActionDao,
     private val client: SupabaseClient,
     private val accountGuard: com.watermelon.data.session.AccountDataGuard,
-    private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao
+    private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
+    private val activityLog: com.watermelon.data.listening.ActivityLog
 ) : UserActionsRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -79,6 +80,7 @@ class UserActionsRepositoryImpl @Inject constructor(
         userActionDao.getFavorites().map { list -> list.map { it.toSong() } }
 
     override suspend fun addToFavorites(song: Song): Result<Unit> = runCatching {
+        activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.LIKE, song.artistName)
         val insertedId = userActionDao.insert(
             UserActionEntity(
                 songId = song.id,

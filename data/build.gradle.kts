@@ -37,6 +37,7 @@ android {
             buildConfigField("String", "JAMENDO_CLIENT_ID", "\"${getSupabaseProperty("JAMENDO_CLIENT_ID")}\"")
             buildConfigField("String", "WATERMELON_API_URL", "\"${getSupabaseProperty("WATERMELON_API_URL", "https://watermelon-api-oxx2.onrender.com/")}\"")
             buildConfigField("String", "WEBSITE_URL", "\"${getSupabaseProperty("WEBSITE_URL", "https://watermelon-web.onrender.com/")}\"")
+            buildConfigField("String", "CLOUD_API_URL", "\"${getSupabaseProperty("CLOUD_API_URL", "https://watermelon-cloud.watermelon-cloud.workers.dev/")}\"")
         }
         release {
             buildConfigField("String", "SUPABASE_URL", "\"${getSupabaseProperty("SUPABASE_URL")}\"")
@@ -46,6 +47,7 @@ android {
             buildConfigField("String", "JAMENDO_CLIENT_ID", "\"${getSupabaseProperty("JAMENDO_CLIENT_ID")}\"")
             buildConfigField("String", "WATERMELON_API_URL", "\"${getSupabaseProperty("WATERMELON_API_URL", "https://watermelon-api-oxx2.onrender.com/")}\"")
             buildConfigField("String", "WEBSITE_URL", "\"${getSupabaseProperty("WEBSITE_URL", "https://watermelon-web.onrender.com/")}\"")
+            buildConfigField("String", "CLOUD_API_URL", "\"${getSupabaseProperty("CLOUD_API_URL", "https://watermelon-cloud.watermelon-cloud.workers.dev/")}\"")
         }
     }
 

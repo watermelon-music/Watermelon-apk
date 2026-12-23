@@ -7,6 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,6 +22,9 @@ import javax.inject.Singleton
 /** Thrown when the user isn't signed in (or the session can't be refreshed). */
 class CloudSignedOutException : IllegalStateException("Sign in to sync")
 
+/** The Worker said no; [message] is its explanation (e.g. "Only the owner can add people"). */
+class CloudHttpException(val code: Int, message: String) : IOException(message)
+
 /**
  * Talks to Watermelon's Cloudflare backend (watermelon-cloud). Every request carries the user's
  * Supabase login token; the Worker checks it and only ever touches that user's own rows.
@@ -30,19 +36,28 @@ class CloudClient @Inject constructor(
 ) {
     private val http = base.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
     private val root = BuildConfig.CLOUD_API_URL.trimEnd('/')
-    val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+    val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; coerceInputValues = true }
 
-    suspend fun get(path: String): JsonElement = call(path, null)
-    suspend fun post(path: String, body: JsonElement): JsonElement = call(path, body)
+    suspend fun get(path: String): JsonElement = call("GET", path, null)
+    suspend fun post(path: String, body: JsonElement): JsonElement = call("POST", path, body)
+    suspend fun put(path: String, body: JsonElement): JsonElement = call("PUT", path, body)
+    suspend fun patch(path: String, body: JsonElement): JsonElement = call("PATCH", path, body)
+    suspend fun delete(path: String): JsonElement = call("DELETE", path, null)
 
-    private suspend fun call(path: String, body: JsonElement?): JsonElement = withContext(Dispatchers.IO) {
+    /** Public, no login (e.g. /v1/flags). */
+    suspend fun getPublic(path: String): JsonElement = withContext(Dispatchers.IO) {
+        http.newCall(Request.Builder().url(root + path).build()).execute().use { res ->
+            if (!res.isSuccessful) throw IOException("Cloud ${res.code}")
+            json.parseToJsonElement(res.body?.string().orEmpty().ifBlank { "{}" })
+        }
+    }
+
+    private suspend fun call(method: String, path: String, body: JsonElement?): JsonElement = withContext(Dispatchers.IO) {
         var token = supabase.auth.currentSessionOrNull()?.accessToken ?: throw CloudSignedOutException()
         repeat(2) { attempt ->
             val req = Request.Builder().url(root + path)
                 .header("Authorization", "Bearer $token")
-                .apply {
-                    if (body != null) post(json.encodeToString(JsonElement.serializer(), body).toRequestBody(JSON))
-                }
+                .method(method, body?.let { json.encodeToString(JsonElement.serializer(), it).toRequestBody(JSON) })
                 .build()
             http.newCall(req).execute().use { res ->
                 val text = res.body?.string().orEmpty()
@@ -54,6 +69,11 @@ class CloudClient @Inject constructor(
                         token = supabase.auth.currentSessionOrNull()?.accessToken ?: throw CloudSignedOutException()
                     }
                     res.code == 401 -> throw CloudSignedOutException()
+                    res.code in 400..499 -> throw CloudHttpException(
+                        res.code,
+                        runCatching { json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                            ?: "Request failed (${res.code})"
+                    )
                     else -> throw IOException("Cloud ${res.code}: ${text.take(200)}")
                 }
             }

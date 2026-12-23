@@ -14,6 +14,7 @@ import com.watermelon.domain.model.PlaylistSong
 import com.watermelon.domain.model.PlaylistSource
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -52,6 +53,8 @@ class PlaylistRepositoryImpl @Inject constructor(
     private val activityLog: com.watermelon.data.listening.ActivityLog,
     private val playlistCacheDao: PlaylistCacheDao,
     private val authRepository: com.watermelon.domain.repository.AuthRepository,
+    private val cloud: com.watermelon.data.cloud.CloudClient,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags,
     private val initializer: com.watermelon.data.remote.youtube.NewPipeInitializer,
     private val linkImporter: com.watermelon.data.remote.importer.PlaylistLinkImporter,
     private val httpClient: okhttp3.OkHttpClient,
@@ -60,6 +63,49 @@ class PlaylistRepositoryImpl @Inject constructor(
 ) : PlaylistRepository {
 
     private fun isPhone(id: String) = com.watermelon.data.local.phone.DevicePlaylistStore.isDeviceId(id)
+
+    // ── Cloudflare (used instead of Supabase once the cloud_social switch is on) ──
+    private suspend fun onCloud() = cloudFlags.socialOnCloud()
+    private fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+
+    private fun kotlinx.serialization.json.JsonElement.toCloudPlaylist(): Playlist {
+        val o = jsonObject
+        val row = cloud.json.decodeFromJsonElement(PlaylistRow.serializer(), o)
+        val songs = cloud.json.decodeFromJsonElement(
+            kotlinx.serialization.builtins.ListSerializer(PlaylistSongRow.serializer()),
+            o["songs"] ?: kotlinx.serialization.json.JsonArray(emptyList())
+        )
+        val shared = (o["shared_with_me"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+        return row.toDomain(songs).copy(isSharedWithMe = shared, collabCode = if (shared) null else row.collab_code)
+    }
+
+    private fun cloudSongs(songs: List<Song>) = kotlinx.serialization.json.buildJsonArray {
+        songs.distinctBy { it.id }.forEach { song ->
+            add(buildJsonObject {
+                put("song_id", song.id); put("title", song.title); put("artist", song.artistName)
+                put("cover_url", song.coverUrl); put("audio_url", song.audioUrl)
+            })
+        }
+    }
+
+    /** Adds [songs] on Cloudflare (skips ones already there); [replace] first clears the playlist. */
+    private suspend fun cloudAddSongs(playlistId: String, songs: List<Song>, replace: Boolean): Int {
+        var added = 0
+        val chunks = songs.distinctBy { it.id }.chunked(500).ifEmpty { listOf(emptyList()) }
+        chunks.forEachIndexed { i, chunk ->
+            val body = buildJsonObject { put("songs", cloudSongs(chunk)) }
+            val path = "/v1/playlists/${enc(playlistId)}/songs"
+            val reply = if (replace && i == 0) cloud.put(path, body) else cloud.post(path, body)
+            added += reply.jsonObject["added"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+        }
+        return added
+    }
+
+    private fun dropLocal(playlistId: String) {
+        val updated = _playlists.value.filter { it.id != playlistId }
+        _playlists.value = updated
+        saveLocalCache(updated)
+    }
 
     /** Set once a insert fails because the `source` column migration hasn't been run yet. */
     @Volatile
@@ -153,6 +199,14 @@ class PlaylistRepositoryImpl @Inject constructor(
             val userId = getUserId() ?: throw IllegalStateException("Not authenticated. Please sign in to create playlists.")
             val newId = java.util.UUID.randomUUID().toString()
             val newShareCode = generateShareCode()
+            if (onCloud()) {
+                val made = cloud.post("/v1/playlists", buildJsonObject {
+                    put("id", newId); put("name", name); put("description", description); put("cover_url", coverUrl)
+                    put("share_code", newShareCode); put("source", source.key); put("source_url", sourceUrl)
+                }).toCloudPlaylist()
+                refreshPlaylists()
+                return@runCatching _playlists.value.firstOrNull { it.id == newId } ?: made
+            }
             val payload = mapOf(
                 "id" to newId,
                 "user_id" to userId,
@@ -207,6 +261,13 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun copySharedPlaylist(playlistId: String, shareCode: String?): Result<Playlist> = withContext(Dispatchers.IO) {
         runCatching {
+            if (onCloud()) {
+                val copy = cloud.post("/v1/playlists/copy", buildJsonObject {
+                    put("playlist_id", playlistId); put("share_code", shareCode.orEmpty())
+                }).toCloudPlaylist()
+                refreshPlaylists()
+                return@runCatching copy
+            }
             val newId = postToApi(
                 "/api/playlists/copy",
                 mapOf("playlistId" to playlistId, "shareCode" to shareCode.orEmpty()),
@@ -239,6 +300,10 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun addSongToPlaylist(playlistId: String, song: Song): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.addSongs(playlistId, listOf(song)); Unit }
+            if (onCloud()) return@withContext runCatching {
+                if (cloudAddSongs(playlistId, listOf(song), replace = false) > 0) refreshPlaylists()
+                Unit
+            }.onFailure { Timber.e(it, "addSongToPlaylist (cloud) failed") }
             runCatching {
                 // Get position from remote count (don't depend on local cache)
                 val existingCount = runCatching {
@@ -292,6 +357,9 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun addSongsToPlaylist(playlistId: String, songs: List<Song>): Result<Int> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.addSongs(playlistId, songs) }
+            if (onCloud()) return@withContext runCatching {
+                cloudAddSongs(playlistId, songs, replace = false).also { if (it > 0) refreshPlaylists() }
+            }.onFailure { Timber.e(it, "addSongsToPlaylist (cloud) failed") }
             runCatching {
                 // One read + one insert per 200 songs, instead of 3 requests and a full refresh per song.
                 val existing = runCatching {
@@ -327,6 +395,9 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun replaceSongs(playlistId: String, songs: List<Song>): Result<Int> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.replaceSongs(playlistId, songs); songs.size }
+            if (onCloud()) return@withContext runCatching {
+                cloudAddSongs(playlistId, songs, replace = true).also { refreshPlaylists() }
+            }.onFailure { Timber.e(it, "replaceSongs (cloud) failed for playlistId=$playlistId") }
             runCatching {
                 client.postgrest.from("playlist_songs").delete { filter { eq("playlist_id", playlistId) } }
                 addSongsToPlaylist(playlistId, songs).getOrThrow()
@@ -337,6 +408,10 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.removeSong(playlistId, songId); Unit }
+            if (onCloud()) return@withContext runCatching {
+                cloud.delete("/v1/playlists/${enc(playlistId)}/songs/${enc(songId)}")
+                refreshPlaylists()
+            }
             runCatching {
                 client.postgrest.from("playlist_songs").delete {
                     filter {
@@ -351,6 +426,14 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun deletePlaylist(playlistId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.delete(playlistId); Unit }
+            // Cloudflare deletes (owner) or leaves (collaborator) and tells the others in one step.
+            if (onCloud()) return@withContext runCatching {
+                cloud.delete("/v1/playlists/${enc(playlistId)}")
+                dropLocal(playlistId)
+                playlistCacheDao.deleteSongsForPlaylist(playlistId)
+                playlistCacheDao.deletePlaylist(playlistId)
+                Unit
+            }.onFailure { Timber.e(it, "deletePlaylist (cloud) failed for playlistId=$playlistId") }
             // Tell the owner / collaborators first (supabase_notices.sql). Never blocks the delete.
             runCatching {
                 client.postgrest.rpc("notify_playlist_exit", buildJsonObject { put("p_playlist", playlistId) })
@@ -392,8 +475,13 @@ class PlaylistRepositoryImpl @Inject constructor(
         runCatching {
             val playlist = _playlists.value.firstOrNull { it.id == playlistId }
                 ?: throw IllegalStateException("Playlist not found")
-            val code = playlist.shareCode ?: generateShareCode()
-            if (playlist.shareCode == null) {
+            val code = if (onCloud()) {
+                cloud.post("/v1/playlists/${enc(playlistId)}/share", buildJsonObject {})
+                    .jsonObject["share_code"]?.jsonPrimitive?.contentOrNull ?: throw IllegalStateException("Couldn't share. Try again.")
+            } else playlist.shareCode ?: generateShareCode()
+            if (onCloud()) {
+                // Saved by the Worker above.
+            } else if (playlist.shareCode == null) {
                 client.postgrest.from("playlists").update({
                     set("share_code", code)
                     set("share_count", playlist.shareCount + 1)
@@ -419,7 +507,9 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun editPlaylist(playlistId: String, name: String, description: String?): Result<Unit> = withContext(Dispatchers.IO) {
         if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.rename(playlistId, name, description); Unit }
         runCatching {
-            client.postgrest.from("playlists").update({
+            if (onCloud()) {
+                cloud.patch("/v1/playlists/${enc(playlistId)}", buildJsonObject { put("name", name); put("description", description) })
+            } else client.postgrest.from("playlists").update({
                 set("name", name)
                 set("description", description)
             }) {
@@ -440,6 +530,7 @@ class PlaylistRepositoryImpl @Inject constructor(
         }
         runCatching {
             _playlists.value.firstOrNull { it.id == playlistId }?.let { return@runCatching it }
+            if (onCloud()) return@runCatching cloud.get("/v1/playlists/${enc(playlistId)}").toCloudPlaylist()
 
             val playlistRow = client.postgrest.from("playlists")
                 .select { filter { eq("id", playlistId) } }
@@ -462,6 +553,8 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     private suspend fun fetchRemotePlaylists(): List<Playlist> {
         val userId = getUserId() ?: return emptyList()
+        // One request for every playlist (mine + ones I collaborate on) with their songs.
+        if (onCloud()) return cloud.get("/v1/playlists").jsonArray.map { it.toCloudPlaylist() }
         val rows = client.postgrest.from("playlists")
             .select {
                 filter { eq("user_id", userId) }
@@ -497,8 +590,12 @@ class PlaylistRepositoryImpl @Inject constructor(
             if (isPhone(playlistId)) throw IllegalStateException("Playlists from your phone can't be collaborative")
             val playlist = _playlists.value.firstOrNull { it.id == playlistId } ?: throw IllegalStateException("Playlist not found")
             if (playlist.isSharedWithMe) throw IllegalStateException("Only the owner can change this")
-            val code = if (enabled) playlist.collabCode ?: generateCollabCode() else null
-            try {
+            val code = if (onCloud()) {
+                cloud.post("/v1/playlists/${enc(playlistId)}/collaborative", buildJsonObject { put("enabled", enabled) })
+                    .jsonObject["collab_code"]?.jsonPrimitive?.contentOrNull
+                    .also { if (enabled && it == null) throw IllegalStateException("Couldn't save that change. Try again.") }
+            } else if (enabled) playlist.collabCode ?: generateCollabCode() else null
+            if (!onCloud()) try {
                 // Ask for the updated row back: a blocked update returns nothing instead of failing,
                 // and an invite link with a code the server never saved would say "private".
                 val saved = client.postgrest.from("playlists").update({
@@ -518,7 +615,7 @@ class PlaylistRepositoryImpl @Inject constructor(
                 }
                 throw e
             }
-            if (!enabled) {
+            if (!enabled && !onCloud()) {
                 runCatching { client.postgrest.from("playlist_collaborators").delete { filter { eq("playlist_id", playlistId) } } }
             }
             val updatedPlaylist = playlist.copy(isCollaborative = enabled, collabCode = code)
@@ -540,7 +637,8 @@ class PlaylistRepositoryImpl @Inject constructor(
                 ?: throw IllegalStateException("That isn't a playlist invite link")
             getUserId() ?: throw IllegalStateException("Sign in to join this playlist")
             try {
-                client.postgrest.rpc(
+                if (onCloud()) cloud.post("/v1/playlists/join", buildJsonObject { put("playlist_id", playlistId); put("code", code) })
+                else client.postgrest.rpc(
                     "join_collaborative_playlist",
                     buildJsonObject {
                         put("p_playlist", playlistId)
@@ -566,6 +664,25 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun getMembers(playlistId: String): Result<List<com.watermelon.domain.model.PlaylistMember>> = withContext(Dispatchers.IO) {
         runCatching {
             val playlist = _playlists.value.firstOrNull { it.id == playlistId } ?: getPlaylistById(playlistId).getOrThrow()
+            if (onCloud()) {
+                val reply = cloud.get("/v1/playlists/${enc(playlistId)}/members").jsonObject
+                val owner = reply["owner_id"]?.jsonPrimitive?.contentOrNull ?: playlist.ownerId
+                val people = cloud.json.decodeFromJsonElement(
+                    kotlinx.serialization.builtins.ListSerializer(MemberProfileRow.serializer()),
+                    reply["people"] ?: kotlinx.serialization.json.JsonArray(emptyList())
+                ).associateBy { it.id }
+                val ids = listOf(owner) + reply["collaborators"]?.jsonArray.orEmpty()
+                    .mapNotNull { it.jsonObject["user_id"]?.jsonPrimitive?.contentOrNull }.filter { it != owner }
+                return@runCatching ids.distinct().map { id ->
+                    val profile = people[id]
+                    com.watermelon.domain.model.PlaylistMember(
+                        userId = id,
+                        name = profile?.display_name?.takeIf { it.isNotBlank() } ?: profile?.username ?: "Watermelon user",
+                        avatarUrl = profile?.avatar_url,
+                        isOwner = id == owner
+                    )
+                }
+            }
             val collaboratorIds = client.postgrest.from("playlist_collaborators")
                 .select { filter { eq("playlist_id", playlistId) } }
                 .decodeList<com.watermelon.data.remote.supabase.model.PlaylistCollaboratorRow>()
@@ -603,7 +720,8 @@ class PlaylistRepositoryImpl @Inject constructor(
             try {
                 // Sends an invite; they're added once they accept it (supabase_requests.sql).
                 // Until that migration runs, add them directly as before.
-                try {
+                if (onCloud()) cloud.post("/v1/requests/collab", buildJsonObject { put("playlist_id", playlistId); put("username", name) })
+                else try {
                     client.postgrest.rpc("send_collab_request", buildJsonObject {
                         put("p_playlist", playlistId)
                         put("p_username", name)

@@ -40,7 +40,8 @@ class LibrarySync @Inject constructor(
     private val cloud: CloudClient,
     private val userActionDao: UserActionDao,
     private val radioDao: RadioStationDao,
-    private val downloadDao: DownloadDao
+    private val downloadDao: DownloadDao,
+    private val authRepository: com.watermelon.domain.repository.AuthRepository
 ) {
     private val prefs = context.getSharedPreferences("library_sync", Context.MODE_PRIVATE)
     private val appVersion = runCatching {
@@ -103,6 +104,13 @@ class LibrarySync @Inject constructor(
                         })
                     }
                 })
+                // Name, username and photo, so friends can find this user on Cloudflare.
+                runCatching { authRepository.getCurrentUser().first() }.getOrNull()?.let { u ->
+                    put("profile", buildJsonObject {
+                        u.username?.let { put("username", it) }; u.displayName?.let { put("display_name", it) }
+                        u.avatarUrl?.let { put("avatar_url", it) }
+                    })
+                }
                 put("device", buildJsonObject { put("device_id", deviceId); put("model", "${Build.MANUFACTURER} ${Build.MODEL}"); put("app_version", appVersion) })
             }
             val reply = cloud.json.decodeFromJsonElement(Reply.serializer(), cloud.post("/v1/library/sync", body))

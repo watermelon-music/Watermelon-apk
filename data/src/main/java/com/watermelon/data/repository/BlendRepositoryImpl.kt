@@ -22,6 +22,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import timber.log.Timber
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -86,8 +89,14 @@ class BlendRepositoryImpl @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val userActionDao: UserActionDao,
     private val playHistoryDao: PlayHistoryDao,
-    private val accountGuard: com.watermelon.data.session.AccountDataGuard
+    private val accountGuard: com.watermelon.data.session.AccountDataGuard,
+    private val cloud: com.watermelon.data.cloud.CloudClient,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags
 ) : BlendRepository {
+
+    private suspend fun onCloud() = cloudFlags.socialOnCloud()
+    private fun ser() = cloud.json
+
 
     private companion object {
         const val HISTORY_DAYS = 90L
@@ -109,7 +118,7 @@ class BlendRepositoryImpl @Inject constructor(
                     activeBlendWith(me, partnerId) ?: insertBlend(me, partnerId)
                 } catch (e: Exception) {
                     // supabase_blend_v2.sql not run yet: keep the server-made Blend working.
-                    if (e is IllegalStateException) throw e
+                    if (e is IllegalStateException || onCloud()) throw e
                     Timber.w(e, "Blend v2 tables unavailable; using the server Blend")
                     return@runCatching playlistRepository.createBlend(partnerId).getOrThrow()
                 }
@@ -121,7 +130,7 @@ class BlendRepositoryImpl @Inject constructor(
                 }
 
                 val theirs = taste(partnerId)
-                val playlist = if (theirs.isEmpty()) {
+                val playlist = if (theirs.isEmpty() && !onCloud()) {
                     // The friend hasn't shared their taste yet (they haven't opened this version).
                     // The server can still read both people's listening for this first mix;
                     // their phone takes over on their next sync.
@@ -149,7 +158,8 @@ class BlendRepositoryImpl @Inject constructor(
                 if (blends.none { it.deleted_at == null }) {
                     // Not in any Blend: stop sharing this user's taste.
                     if (blends.isNotEmpty()) runCatching {
-                        client.postgrest.from("blend_taste").delete { filter { eq("user_id", me) } }
+                        if (onCloud()) cloud.delete("/v1/taste")
+                        else client.postgrest.from("blend_taste").delete { filter { eq("user_id", me) } }
                     }
                     blends.forEach { removeDeleted(it, me) }
                     return@runCatching
@@ -175,7 +185,7 @@ class BlendRepositoryImpl @Inject constructor(
                         if (mine.isEmpty() && theirs.isEmpty()) continue
                         val partner = profile(partnerId) ?: continue
                         // The friend's app hasn't shared their taste: the server can still read both.
-                        val playlist = (if (theirs.isEmpty()) playlistRepository.createBlend(partnerId).getOrNull() else null)
+                        val playlist = (if (theirs.isEmpty() && !onCloud()) playlistRepository.createBlend(partnerId).getOrNull() else null)
                             ?: runCatching { buildCopy(blend, me, mine, theirs, partner) }.getOrNull() ?: continue
                         setMyCopy(blend, me, playlist.id)
                         continue
@@ -241,7 +251,11 @@ class BlendRepositoryImpl @Inject constructor(
                 val me = authRepository.getCurrentUserId()
                 val blend = me?.let { id -> runCatching { myBlends(id) }.getOrDefault(emptyList()) }
                     ?.firstOrNull { it.deleted_at == null && it.myPlaylist(me) == playlistId }
-                if (blend != null && me != null) {
+                if (blend != null && me != null && onCloud()) {
+                    // Cloudflare tells the friend, sets the tombstone and removes this copy in one step.
+                    cloud.post("/v1/blends/${blend.id}/delete", kotlinx.serialization.json.buildJsonObject {})
+                    prefs.edit().remove(keyWithPartner(blend.id)).apply()
+                } else if (blend != null && me != null) {
                     // Tell the friend (bell notice), before the tombstone hides the Blend.
                     runCatching {
                         client.postgrest.rpc("notify_playlist_exit", kotlinx.serialization.json.buildJsonObject {
@@ -296,7 +310,10 @@ class BlendRepositoryImpl @Inject constructor(
         val copy = blend.myPlaylist(me) ?: return
         playlistRepository.deletePlaylist(copy)
         runCatching {
-            client.postgrest.from("blends").update({
+            if (onCloud()) cloud.patch("/v1/blends/${blend.id}/my-copy", kotlinx.serialization.json.buildJsonObject {
+                put("playlist_id", kotlinx.serialization.json.JsonNull)
+            })
+            else client.postgrest.from("blends").update({
                 set("playlist_${blend.mySide(me)}", null as String?)
             }) { filter { eq("id", blend.id) } }
         }
@@ -306,6 +323,12 @@ class BlendRepositoryImpl @Inject constructor(
 
     private suspend fun setMyCopy(blend: BlendRow, me: String, playlistId: String) {
         val side = blend.mySide(me)
+        if (onCloud()) {
+            cloud.patch("/v1/blends/${blend.id}/my-copy", kotlinx.serialization.json.buildJsonObject {
+                put("playlist_id", kotlinx.serialization.json.JsonPrimitive(playlistId))
+            })
+            return
+        }
         client.postgrest.from("blends").update({
             set("playlist_$side", playlistId)
             set("refreshed_$side", Instant.now().toString())
@@ -313,6 +336,7 @@ class BlendRepositoryImpl @Inject constructor(
     }
 
     private suspend fun myBlends(me: String): List<BlendRow> {
+        if (onCloud()) return ser().decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(BlendRow.serializer()), cloud.get("/v1/blends"))
         val asA = client.postgrest.from("blends").select { filter { eq("user_a", me) } }.decodeList<BlendRow>()
         val asB = client.postgrest.from("blends").select { filter { eq("user_b", me) } }.decodeList<BlendRow>()
         return (asA + asB).distinctBy { it.id }
@@ -322,6 +346,9 @@ class BlendRepositoryImpl @Inject constructor(
         myBlends(me).firstOrNull { it.deleted_at == null && it.partnerOf(me) == partnerId }
 
     private suspend fun insertBlend(me: String, partnerId: String): BlendRow {
+        if (onCloud()) return ser().decodeFromJsonElement(BlendRow.serializer(), cloud.post("/v1/blends", kotlinx.serialization.json.buildJsonObject {
+            put("partner_id", kotlinx.serialization.json.JsonPrimitive(partnerId))
+        }))
         client.postgrest.from("blends").insert(NewBlendRow(user_a = me, user_b = partnerId))
         return activeBlendWith(me, partnerId) ?: throw IllegalStateException("Couldn't save the Blend. Please try again.")
     }
@@ -338,7 +365,11 @@ class BlendRepositoryImpl @Inject constructor(
         val taste = BlendMixer.taste(favorites, plays)
         val lastPublished = prefs.getLong(KEY_TASTE_AT, 0L)
         if (taste.isNotEmpty() && (force || now - lastPublished > TimeUnit.HOURS.toMillis(TASTE_REPUBLISH_HOURS))) {
-            client.postgrest.from("blend_taste").upsert(
+            val songs = taste.map { TasteSongRow(it.songId, it.title, it.artist, it.coverUrl, it.audioUrl, it.weight) }
+            if (onCloud()) cloud.put("/v1/taste", kotlinx.serialization.json.buildJsonObject {
+                put("songs", ser().encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(TasteSongRow.serializer()), songs))
+            })
+            else client.postgrest.from("blend_taste").upsert(
                 TasteRow(
                     user_id = me,
                     songs = taste.map { TasteSongRow(it.songId, it.title, it.artist, it.coverUrl, it.audioUrl, it.weight) },
@@ -352,6 +383,10 @@ class BlendRepositoryImpl @Inject constructor(
 
     private suspend fun taste(userId: String): List<BlendTasteSong> =
         runCatching {
+            if (onCloud()) return@runCatching ser().decodeFromJsonElement(
+                kotlinx.serialization.builtins.ListSerializer(TasteSongRow.serializer()),
+                cloud.get("/v1/taste/$userId").jsonObject["songs"] ?: kotlinx.serialization.json.JsonArray(emptyList())
+            ).map { BlendTasteSong(it.song_id, it.title, it.artist, it.cover_url, it.audio_url, it.weight) }
             client.postgrest.from("blend_taste").select { filter { eq("user_id", userId) } }
                 .decodeSingleOrNull<TasteRow>()?.songs.orEmpty()
                 .map { BlendTasteSong(it.song_id, it.title, it.artist, it.cover_url, it.audio_url, it.weight) }
@@ -359,7 +394,11 @@ class BlendRepositoryImpl @Inject constructor(
 
     /** A friend's public name and photo (profiles are private; see supabase_people_lookup.sql). */
     private suspend fun profile(userId: String): BlendProfileRow? =
-        runCatching {
+        (if (onCloud()) runCatching {
+            ser().decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(BlendProfileRow.serializer()), cloud.post("/v1/people",
+                kotlinx.serialization.json.buildJsonObject { put("ids", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(userId)))) }
+            )).firstOrNull()
+        }.getOrNull() else null) ?: runCatching {
             client.postgrest.rpc("public_profiles", kotlinx.serialization.json.buildJsonObject {
                 put("p_ids", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(userId))))
             }).decodeList<BlendProfileRow>().firstOrNull()
@@ -370,6 +409,12 @@ class BlendRepositoryImpl @Inject constructor(
     override suspend fun userIdForUsername(username: String): String? = withContext(Dispatchers.IO) {
         val name = com.watermelon.domain.importer.Usernames.clean(username)
         runCatching {
+            if (onCloud()) return@runCatching try {
+                cloud.get("/v1/people/by-username/" + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20"))
+                    .jsonObject["id"]?.jsonPrimitive?.contentOrNull
+            } catch (e: com.watermelon.data.cloud.CloudHttpException) {
+                if (e.code == 404) null else throw e
+            }
             client.postgrest.rpc("find_user_by_username", kotlinx.serialization.json.buildJsonObject {
                 put("p_username", kotlinx.serialization.json.JsonPrimitive(name))
             }).decodeList<BlendProfileRow>().firstOrNull()?.id

@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonObject
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -22,8 +23,15 @@ import javax.inject.Singleton
 @Singleton
 class FriendRequestRepositoryImpl @Inject constructor(
     private val client: SupabaseClient,
-    private val notifier: com.watermelon.data.inbox.FriendNotifier
+    private val notifier: com.watermelon.data.inbox.FriendNotifier,
+    private val cloud: com.watermelon.data.cloud.CloudClient,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags
 ) : FriendRequestRepository {
+
+    private suspend fun onCloud() = cloudFlags.socialOnCloud()
+    private fun <T> rows(serializer: kotlinx.serialization.KSerializer<T>, el: kotlinx.serialization.json.JsonElement?) =
+        cloud.json.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(serializer), el ?: kotlinx.serialization.json.JsonArray(emptyList()))
+
 
     private val _incoming = MutableStateFlow<List<FriendRequest>>(emptyList())
     override val incoming: StateFlow<List<FriendRequest>> = _incoming.asStateFlow()
@@ -39,7 +47,9 @@ class FriendRequestRepositoryImpl @Inject constructor(
         _notices.value = _notices.value.filterNot { it.id in ids }
         withContext(Dispatchers.IO) {
             runCatching {
-                client.postgrest.rpc("clear_notices", buildJsonObject {
+                if (onCloud()) cloud.post("/v1/notices/clear", buildJsonObject {
+                    put("ids", kotlinx.serialization.json.JsonArray(ids.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                }) else client.postgrest.rpc("clear_notices", buildJsonObject {
                     put("p_ids", kotlinx.serialization.json.JsonArray(ids.map { kotlinx.serialization.json.JsonPrimitive(it) }))
                 })
             }.onFailure { Timber.w(it, "Clear notices failed") }
@@ -50,6 +60,13 @@ class FriendRequestRepositoryImpl @Inject constructor(
         runCatching {
             if (client.auth.currentUserOrNull() == null) {
                 _incoming.value = emptyList(); _outgoing.value = emptyList(); _notices.value = emptyList(); return@runCatching
+            }
+            if (onCloud()) {
+                val box = cloud.get("/v1/inbox").jsonObject
+                _notices.value = rows(NoticeRow.serializer(), box["notices"]).mapNotNull { it.toDomain() }
+                _incoming.value = rows(RequestRow.serializer(), box["incoming"]).mapNotNull { it.toDomain(true) }
+                _outgoing.value = rows(RequestRow.serializer(), box["outgoing"]).mapNotNull { it.toDomain(false) }
+                return@runCatching
             }
             // Separate from requests, so one missing migration doesn't hide the other.
             runCatching {
@@ -67,11 +84,13 @@ class FriendRequestRepositoryImpl @Inject constructor(
             .mapNotNull { it.toDomain(incoming) }
 
     override suspend fun sendBlend(username: String): Result<Unit> = send(username) { name ->
-        client.postgrest.rpc("send_blend_request", buildJsonObject { put("p_username", name) })
+        if (onCloud()) cloud.post("/v1/requests/blend", buildJsonObject { put("username", name) })
+        else client.postgrest.rpc("send_blend_request", buildJsonObject { put("p_username", name) })
     }
 
     override suspend fun sendCollab(playlistId: String, username: String): Result<Unit> = send(username) { name ->
-        client.postgrest.rpc("send_collab_request", buildJsonObject {
+        if (onCloud()) cloud.post("/v1/requests/collab", buildJsonObject { put("playlist_id", playlistId); put("username", name) })
+        else client.postgrest.rpc("send_collab_request", buildJsonObject {
             put("p_playlist", playlistId)
             put("p_username", name)
         })
@@ -95,7 +114,8 @@ class FriendRequestRepositoryImpl @Inject constructor(
     override suspend fun respond(request: FriendRequest, accept: Boolean): Result<FriendRequest> = withContext(Dispatchers.IO) {
         runCatching {
             try {
-                client.postgrest.rpc("respond_friend_request", buildJsonObject {
+                if (onCloud()) cloud.post("/v1/requests/${request.id}/respond", buildJsonObject { put("accept", accept) })
+                else client.postgrest.rpc("respond_friend_request", buildJsonObject {
                     put("p_id", request.id)
                     put("p_accept", accept)
                 })
@@ -109,7 +129,8 @@ class FriendRequestRepositoryImpl @Inject constructor(
 
     override suspend fun cancel(request: FriendRequest): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            client.postgrest.rpc("cancel_friend_request", buildJsonObject { put("p_id", request.id) })
+            if (onCloud()) cloud.delete("/v1/requests/${request.id}")
+            else client.postgrest.rpc("cancel_friend_request", buildJsonObject { put("p_id", request.id) })
             _outgoing.value = _outgoing.value.filterNot { it.id == request.id }
             Unit
         }

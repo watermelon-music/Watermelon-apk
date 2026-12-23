@@ -148,6 +148,6 @@ class AccountDataGuard @Inject constructor(
         const val RESTORE_DAYS = 14L
         const val RESTORE_PLAYS = 500
         const val RESTORE_RECENTS = 50
-        val PER_ACCOUNT_PREFS = listOf("resume_positions", "blends", "watermelon_home_state", "playback_session", "listening_log", "artist_taste")
+        val PER_ACCOUNT_PREFS = listOf("resume_positions", "blends", "watermelon_home_state", "playback_session", "listening_log", "artist_taste", "friend_notifier")
     }
 }

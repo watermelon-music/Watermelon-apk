@@ -72,6 +72,8 @@ import com.watermelon.domain.model.RadioStation
 @Composable
 fun RadioScreen(
     onPlayStation: (RadioStation) -> Unit,
+    onOpenRecap: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
     viewModel: RadioViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -107,7 +109,7 @@ fun RadioScreen(
 
             AnimatedContent(targetState = state.section, label = "radioSection") { section ->
                 when (section) {
-                    RadioSection.GLOBAL -> GlobalSection(state, viewModel, play)
+                    RadioSection.GLOBAL -> GlobalSection(state, viewModel, play, onOpenRecap, onOpenStats)
                     RadioSection.COUNTRIES -> CountriesSection(state, viewModel, play)
                     RadioSection.FAVORITES -> SavedList(
                         stations = state.favoriteStations,
@@ -192,8 +194,17 @@ private fun SectionChips(selected: RadioSection, onSelect: (RadioSection) -> Uni
 // ── Global ─────────────────────────────────────────────────────────────────
 
 @Composable
-private fun GlobalSection(state: RadioUiState, viewModel: RadioViewModel, onPlay: (RadioStation) -> Unit) {
+private fun GlobalSection(
+    state: RadioUiState,
+    viewModel: RadioViewModel,
+    onPlay: (RadioStation) -> Unit,
+    onOpenRecap: () -> Unit = {},
+    onOpenStats: () -> Unit = {}
+) {
     LazyColumn(contentPadding = PaddingValues(bottom = LocalMiniPlayerInset.current + WatermelonSpacing.lg)) {
+        item(key = "recap") {
+            RecapCard(onOpenRecap, onOpenStats, Modifier.padding(horizontal = WatermelonSpacing.md, vertical = WatermelonSpacing.sm))
+        }
         item(key = "genres") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = WatermelonSpacing.md, vertical = WatermelonSpacing.sm),

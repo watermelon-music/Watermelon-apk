@@ -93,9 +93,9 @@ class HomeViewModel @Inject constructor(
     /** "Your favourite artists" + "More like X": yesterday's copy first, then today's (built on the phone). */
     private fun loadArtistTaste() {
         viewModelScope.launch {
-            artistTaste.cached()?.let { t -> _uiState.update { it.copy(favouriteArtists = t.favourites, moreLike = t.moreLike) } }
+            artistTaste.cached()?.let { t -> _uiState.update { it.copy(favouriteArtists = t.favourites, moreLikes = t.moreLikes) } }
             kotlinx.coroutines.delay(2500) // let the main rows load first
-            artistTaste.today()?.let { t -> _uiState.update { it.copy(favouriteArtists = t.favourites, moreLike = t.moreLike) } }
+            artistTaste.today()?.let { t -> _uiState.update { it.copy(favouriteArtists = t.favourites, moreLikes = t.moreLikes) } }
         }
     }
 
@@ -376,7 +376,7 @@ data class HomeUiState(
     val recentlyPlayed: List<Song> = emptyList(),
     val dailyMix: DailyMix? = null,
     val favouriteArtists: List<com.watermelon.data.listening.TasteArtist> = emptyList(),
-    val moreLike: com.watermelon.data.listening.MoreLike? = null,
+    val moreLikes: List<com.watermelon.data.listening.MoreLike> = emptyList(),
     val favorites: List<Song> = emptyList(),
     val trendingMusic: List<Song> = emptyList(),
     val bollywood: List<Song> = emptyList(),

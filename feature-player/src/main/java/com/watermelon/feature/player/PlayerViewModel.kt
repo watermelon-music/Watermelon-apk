@@ -102,10 +102,18 @@ class PlayerViewModel @Inject constructor(
     /** Song restored from the saved session after the app was closed: loads on the first Play. */
     private var restoredPausedAt: Long? = null
 
+    /** Last real position while playing (songId to ms). */
+    private var lastPlayingPosition: Pair<String, Long>? = null
+
     /** Saves queue + song + position so swiping the app away doesn't lose them. */
     private fun saveSession() {
         if (_uiState.value.isRadioStream || internalQueue.isEmpty() || currentIndex !in internalQueue.indices) return
-        val position = if (restoredPausedAt != null) restoredPausedAt!! else streamingRepository.currentPosition()
+        val songId = internalQueue[currentIndex].id
+        // When the app is swiped away the player is stopped first and may report 0:00, so fall
+        // back to the last position seen while it was playing.
+        val live = streamingRepository.currentPosition()
+        val position = restoredPausedAt
+            ?: if (live > 0) live else lastPlayingPosition?.takeIf { it.first == songId }?.second ?: 0L
         sessionStore.save(internalQueue.toList(), currentIndex, position, _uiState.value.playingFrom)
     }
 
@@ -199,8 +207,9 @@ class PlayerViewModel @Inject constructor(
         saveSession()
         val songId = _uiState.value.currentSongId
         if (songId.isBlank() || _uiState.value.isRadioStream) return
-        val position = streamingRepository.currentPosition()
-        val duration = streamingRepository.duration()
+        val live = streamingRepository.currentPosition()
+        val position = if (live > 0) live else lastPlayingPosition?.takeIf { it.first == songId }?.second ?: 0L
+        val duration = streamingRepository.duration().takeIf { it > 0 } ?: internalQueue.getOrNull(currentIndex)?.durationMs ?: 0L
         val edit = resumePrefs.edit()
         // Finished (or barely started) songs start over next time.
         if (position < 10_000 || (duration > 0 && position > duration - 15_000)) edit.remove(songId) else edit.putLong(songId, position)
@@ -223,7 +232,13 @@ class PlayerViewModel @Inject constructor(
                 if (!_isSeeking.value) {
                     updatePosition()
                 }
-                if (streamingRepository.isPlaying() && System.currentTimeMillis() - lastPositionSaveMs > 10_000) {
+                if (streamingRepository.isPlaying()) {
+                    val pos = streamingRepository.currentPosition()
+                    val id = _uiState.value.currentSongId
+                    if (pos > 0 && id.isNotBlank()) lastPlayingPosition = id to pos
+                }
+                // Every 5 s while playing, so a swipe-away loses at most a few seconds.
+                if (streamingRepository.isPlaying() && System.currentTimeMillis() - lastPositionSaveMs > 5_000) {
                     lastPositionSaveMs = System.currentTimeMillis()
                     saveResumePosition()
                 }

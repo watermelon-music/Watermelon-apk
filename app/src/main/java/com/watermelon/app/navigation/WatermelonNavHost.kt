@@ -230,6 +230,8 @@ fun WatermelonNavHost(
         }
         composable(Routes.RADIO) {
             RadioScreen(
+                onOpenRecap = { navController.navigate(Routes.RECAP) },
+                onOpenStats = { navController.navigate(Routes.LISTENING_STATS) },
                 onPlayStation = { station: RadioStation ->
                     playerViewModel.loadAndPlay(
                         station.url ?: "",

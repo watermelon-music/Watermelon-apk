@@ -196,7 +196,8 @@ private fun StatCard(content: @Composable () -> Unit) {
 private fun Cover(url: String?, fallback: ImageVector, modifier: Modifier) {
     Box(modifier.background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
         Icon(fallback, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
-        if (!url.isNullOrBlank()) AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        val sharp = com.watermelon.data.listening.ImageSize.hiRes(LocalContext.current, url)
+        if (!sharp.isNullOrBlank()) AsyncImage(model = sharp, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
     }
 }
 

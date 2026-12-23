@@ -48,7 +48,7 @@ data class TasteMix(
 data class MoreLike(val artist: TasteArtist, val mixes: List<TasteMix>)
 
 @Serializable
-data class DailyTaste(val date: String, val favourites: List<TasteArtist>, val moreLike: MoreLike?)
+data class DailyTaste(val date: String, val favourites: List<TasteArtist>, val moreLikes: List<MoreLike> = emptyList())
 
 /**
  * Builds "Your favourite artists" and "More like X" once a day, on the phone, from the user's own
@@ -56,7 +56,7 @@ data class DailyTaste(val date: String, val favourites: List<TasteArtist>, val m
  */
 @Singleton
 class ArtistTasteRepository @Inject constructor(
-    @ApplicationContext context: Context,
+    @ApplicationContext private val context: Context,
     private val listeningLog: ListeningLogDao,
     private val userActionDao: UserActionDao,
     private val artistRepository: ArtistRepository,
@@ -70,17 +70,38 @@ class ArtistTasteRepository @Inject constructor(
 
     /** Today's sections: from the phone's cache, or built now (takes a few seconds the first time each day). */
     suspend fun today(): DailyTaste? = withContext(Dispatchers.IO) {
-        mutex.withLock {
+        mutex.withLock { todayRaw() }?.let(::sharp)
+    }
+
+    /** Photos as sharp as this phone's screen and connection allow (cache keeps the originals). */
+    private fun sharp(t: DailyTaste): DailyTaste {
+        val px = ImageSize.targetPx(context)
+        fun up(u: String?) = com.watermelon.domain.importer.ArtworkUrls.hiRes(u, px)
+        fun upA(a: TasteArtist) = a.copy(imageUrl = up(a.imageUrl))
+        return t.copy(
+            favourites = t.favourites.map(::upA),
+            moreLikes = t.moreLikes.map { m ->
+                m.copy(artist = upA(m.artist), mixes = m.mixes.map { mix ->
+                    mix.copy(images = mix.images.mapNotNull { up(it) }, songs = mix.songs.map { s -> s.copy(coverUrl = up(s.coverUrl)) })
+                })
+            }
+        )
+    }
+
+    private suspend fun todayRaw(): DailyTaste? {
+        return run {
             val date = LocalDate.now().toString()
-            cached()?.takeIf { it.date == date && it.favourites.isNotEmpty() }?.let { return@withLock it }
+            cachedRaw()?.takeIf { it.date == date && it.favourites.isNotEmpty() && it.moreLikes.isNotEmpty() }?.let { return@run it }
             runCatching { build(date) }.onFailure { Timber.w(it, "Artist taste build failed") }.getOrNull()
                 ?.also { prefs.edit().putString(KEY_TODAY, json.encodeToString(it)).apply() }
-                ?: cached()
+                ?: cachedRaw()
         }
     }
 
     /** What was built last (any day), for an instant first paint. */
-    fun cached(): DailyTaste? = prefs.getString(KEY_TODAY, null)?.let { runCatching { json.decodeFromString<DailyTaste>(it) }.getOrNull() }
+    fun cached(): DailyTaste? = cachedRaw()?.let(::sharp)
+
+    private fun cachedRaw(): DailyTaste? = prefs.getString(KEY_TODAY, null)?.let { runCatching { json.decodeFromString<DailyTaste>(it) }.getOrNull() }
 
     /** The user opened [artist]'s page: count it towards their taste. */
     fun recordArtistVisit(artist: Artist) {
@@ -116,7 +137,7 @@ class ArtistTasteRepository @Inject constructor(
         }
 
         val ranked = scores.entries.sortedByDescending { it.value }.take(10).map { names[it.key]!! }
-        if (ranked.isEmpty()) return@coroutineScope DailyTaste(date, emptyList(), null)
+        if (ranked.isEmpty()) return@coroutineScope DailyTaste(date, emptyList())
 
         // Real artist page + photo for each (cached per artist on the phone).
         val favourites = ranked.map { name ->
@@ -127,11 +148,14 @@ class ArtistTasteRepository @Inject constructor(
             }
         }.awaitAll().filterNotNull()
 
-        // "More like": a different favourite each day (top 5 rotate).
-        val pool = favourites.take(5)
-        val seed = pool.getOrNull(LocalDate.parse(date).dayOfYear % pool.size.coerceAtLeast(1))
-        val moreLike = seed?.let { runCatching { buildMoreLike(it) }.onFailure { e -> Timber.w(e, "More like failed") }.getOrNull() }
-        DailyTaste(date, favourites, moreLike)
+        // Two "More like" sections a day, for two different favourites (the top 6 rotate).
+        val pool = favourites.take(6)
+        val day = LocalDate.parse(date).dayOfYear
+        val seeds = if (pool.isEmpty()) emptyList() else listOf(pool[day % pool.size], pool[(day + pool.size / 2) % pool.size]).distinctBy { it.id }
+        val moreLikes = seeds.map { seed ->
+            async { runCatching { buildMoreLike(seed) }.onFailure { e -> Timber.w(e, "More like failed") }.getOrNull() }
+        }.awaitAll().filterNotNull()
+        DailyTaste(date, favourites, moreLikes)
     }
 
     private suspend fun buildMoreLike(seed: TasteArtist): MoreLike? = coroutineScope {

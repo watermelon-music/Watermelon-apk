@@ -310,16 +310,18 @@ fun HomeScreenContent(
             // ── YOUR FAVOURITE ARTISTS (built on the phone, daily) ──
             if (uiState.favouriteArtists.size >= 2) {
                 item(key = "fav_artists") {
-                    WatermelonSectionHeader(title = "Your favourite artists")
-                    FavouriteArtistsRow(uiState.favouriteArtists) { a ->
-                        onArtistClick(Artist(id = a.id, name = a.name, bio = null, imageUrl = a.imageUrl))
+                    Column(Modifier.padding(top = 8.dp, bottom = 8.dp)) {
+                        WatermelonSectionHeader(title = "Your favourite artists")
+                        FavouriteArtistsRow(uiState.favouriteArtists) { a ->
+                            onArtistClick(Artist(id = a.id, name = a.name, bio = null, imageUrl = a.imageUrl))
+                        }
                     }
                 }
             }
 
-            // ── MORE LIKE <ARTIST> ──
-            uiState.moreLike?.takeIf { it.mixes.isNotEmpty() }?.let { more ->
-                item(key = "more_like") {
+            // ── MORE LIKE <ARTIST> #1 (near the top) ──
+            uiState.moreLikes.getOrNull(0)?.takeIf { it.mixes.isNotEmpty() }?.let { more ->
+                item(key = "more_like_0") {
                     MoreLikeSection(more, onArtistClick = { a ->
                         onArtistClick(Artist(id = a.id, name = a.name, bio = null, imageUrl = a.imageUrl))
                     }, onPlay = { songs -> songs.firstOrNull()?.let { onSongClick(it, songs) } })
@@ -346,6 +348,15 @@ fun HomeScreenContent(
             }
 
             // ── GENRE SECTIONS ──
+            // ── MORE LIKE <ARTIST> #2 (further down, a different artist) ──
+            uiState.moreLikes.getOrNull(1)?.takeIf { it.mixes.isNotEmpty() }?.let { more ->
+                item(key = "more_like_1") {
+                    MoreLikeSection(more, onArtistClick = { a ->
+                        onArtistClick(Artist(id = a.id, name = a.name, bio = null, imageUrl = a.imageUrl))
+                    }, onPlay = { songs -> songs.firstOrNull()?.let { onSongClick(it, songs) } })
+                }
+            }
+
             genreSections(uiState, onSongClick)
 
             item(key = "bottom_space") { Spacer(modifier = Modifier.height(WatermelonSpacing.lg)) }
@@ -1028,7 +1039,10 @@ private fun FavouriteArtistsRow(
                 ) {
                     Text(a.name.take(1).uppercase(), style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!a.imageUrl.isNullOrBlank()) {
-                        AsyncImage(model = a.imageUrl, contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                        AsyncImage(
+                            model = coil.request.ImageRequest.Builder(LocalContext.current).data(a.imageUrl).crossfade(250).build(),
+                            contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()
+                        )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1047,10 +1061,10 @@ private fun MoreLikeSection(
     onArtistClick: (com.watermelon.data.listening.TasteArtist) -> Unit,
     onPlay: (List<Song>) -> Unit
 ) {
-    Column {
+    Column(Modifier.padding(top = 24.dp, bottom = 12.dp)) {
         Row(
             Modifier.fillMaxWidth().pressable(onClickLabel = "Open ${more.artist.name}") { onArtistClick(more.artist) }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {

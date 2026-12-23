@@ -26,7 +26,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class ListeningRepository @Inject constructor(
-    @ApplicationContext context: Context,
+    @ApplicationContext private val context: Context,
     private val client: SupabaseClient,
     private val authRepository: AuthRepository,
     private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
@@ -83,7 +83,9 @@ class ListeningRepository @Inject constructor(
     }
 
     /** A real photo of [name] (from artist search), remembered on the phone; null if none found. */
-    suspend fun artistImage(name: String): String? {
+    suspend fun artistImage(name: String): String? = rawArtistImage(name)?.let { ImageSize.hiRes(context, it) }
+
+    private suspend fun rawArtistImage(name: String): String? {
         val key = ListeningStats.artistKey(name)
         if (key.isBlank()) return null
         imagePrefs.getString(key, null)?.let { return it.ifBlank { null } }

@@ -21,7 +21,8 @@ import javax.inject.Singleton
 
 @Singleton
 class FriendRequestRepositoryImpl @Inject constructor(
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val notifier: com.watermelon.data.inbox.FriendNotifier
 ) : FriendRequestRepository {
 
     private val _incoming = MutableStateFlow<List<FriendRequest>>(emptyList())
@@ -54,9 +55,10 @@ class FriendRequestRepositoryImpl @Inject constructor(
             runCatching {
                 _notices.value = client.postgrest.rpc("my_notices").decodeList<NoticeRow>().mapNotNull { it.toDomain() }
             }.onFailure { Timber.w(it, "Notices refresh failed") }
-            _incoming.value = load(incoming = true)
+            runCatching { _incoming.value = load(incoming = true) }.onFailure { Timber.w(it, "Incoming refresh failed") }
             _outgoing.value = load(incoming = false)
         }.onFailure { Timber.w(it, "Friend requests refresh failed") }
+            .also { runCatching { notifier.showNew(_notices.value, _incoming.value) } }
     }
 
     private suspend fun load(incoming: Boolean): List<FriendRequest> =

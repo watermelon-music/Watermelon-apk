@@ -273,7 +273,8 @@ private fun MinutesSlide(s: ListeningSummary, active: Boolean) {
 private fun Photo(url: String?, fallback: ImageVector, modifier: Modifier) {
     Box(modifier.background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
         Icon(fallback, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(48.dp))
-        if (!url.isNullOrBlank()) AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        val sharp = com.watermelon.data.listening.ImageSize.hiRes(LocalContext.current, url)
+        if (!sharp.isNullOrBlank()) AsyncImage(sharp, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
     }
 }
 

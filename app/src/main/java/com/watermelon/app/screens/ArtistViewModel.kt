@@ -18,6 +18,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ArtistViewModel @Inject constructor(
     private val artistRepository: ArtistRepository,
+    private val artistTaste: com.watermelon.data.listening.ArtistTasteRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -41,7 +42,7 @@ class ArtistViewModel @Inject constructor(
     private fun loadArtist() {
         viewModelScope.launch {
             _isLoading.value = true
-            artistRepository.getArtistDetails(channelUrl).onSuccess { _artist.value = it }
+            artistRepository.getArtistDetails(channelUrl).onSuccess { _artist.value = it; artistTaste.recordArtistVisit(it) }
             artistRepository.getArtistSongs(channelUrl).onSuccess { _songs.value = it }
             _isLoading.value = false
         }

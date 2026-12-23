@@ -45,6 +45,7 @@ class HomeViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val dailyMixRepository: DailyMixRepository,
     private val languageSettings: com.watermelon.data.settings.LanguageSettings,
+    private val artistTaste: com.watermelon.data.listening.ArtistTasteRepository,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -74,6 +75,7 @@ class HomeViewModel @Inject constructor(
         observeRecentlyPlayed()
         observeFavorites()
         observeDailyMix()
+        loadArtistTaste()
         loadHomeData()
         loadUser()
         loadPlaylists()
@@ -86,6 +88,15 @@ class HomeViewModel @Inject constructor(
             .catch { emit(emptyList()) }
             .onEach { recent -> _uiState.update { it.copy(recentlyPlayed = recent) } }
             .launchIn(viewModelScope)
+    }
+
+    /** "Your favourite artists" + "More like X": yesterday's copy first, then today's (built on the phone). */
+    private fun loadArtistTaste() {
+        viewModelScope.launch {
+            artistTaste.cached()?.let { t -> _uiState.update { it.copy(favouriteArtists = t.favourites, moreLike = t.moreLike) } }
+            kotlinx.coroutines.delay(2500) // let the main rows load first
+            artistTaste.today()?.let { t -> _uiState.update { it.copy(favouriteArtists = t.favourites, moreLike = t.moreLike) } }
+        }
     }
 
     private fun observeDailyMix() {
@@ -364,6 +375,8 @@ data class HomeUiState(
     val welcomeMessage: String = "Welcome back",
     val recentlyPlayed: List<Song> = emptyList(),
     val dailyMix: DailyMix? = null,
+    val favouriteArtists: List<com.watermelon.data.listening.TasteArtist> = emptyList(),
+    val moreLike: com.watermelon.data.listening.MoreLike? = null,
     val favorites: List<Song> = emptyList(),
     val trendingMusic: List<Song> = emptyList(),
     val bollywood: List<Song> = emptyList(),

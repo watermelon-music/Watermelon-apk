@@ -307,6 +307,25 @@ fun HomeScreenContent(
                 }
             }
 
+            // ── YOUR FAVOURITE ARTISTS (built on the phone, daily) ──
+            if (uiState.favouriteArtists.size >= 2) {
+                item(key = "fav_artists") {
+                    WatermelonSectionHeader(title = "Your favourite artists")
+                    FavouriteArtistsRow(uiState.favouriteArtists) { a ->
+                        onArtistClick(Artist(id = a.id, name = a.name, bio = null, imageUrl = a.imageUrl))
+                    }
+                }
+            }
+
+            // ── MORE LIKE <ARTIST> ──
+            uiState.moreLike?.takeIf { it.mixes.isNotEmpty() }?.let { more ->
+                item(key = "more_like") {
+                    MoreLikeSection(more, onArtistClick = { a ->
+                        onArtistClick(Artist(id = a.id, name = a.name, bio = null, imageUrl = a.imageUrl))
+                    }, onPlay = { songs -> songs.firstOrNull()?.let { onSongClick(it, songs) } })
+                }
+            }
+
             // ── TOP HITS ──
             if (uiState.trendingMusic.isNotEmpty()) {
                 item(key = "top_hits") {
@@ -985,5 +1004,117 @@ private fun SongHorizontalRow(
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun FavouriteArtistsRow(
+    artists: List<com.watermelon.data.listening.TasteArtist>,
+    onClick: (com.watermelon.data.listening.TasteArtist) -> Unit
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        items(artists, key = { it.id }) { a ->
+            Column(
+                Modifier.width(140.dp).pressable(onClickLabel = "Open ${a.name}") { onClick(a) },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    Modifier.size(140.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(a.name.take(1).uppercase(), style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!a.imageUrl.isNullOrBlank()) {
+                        AsyncImage(model = a.imageUrl, contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    a.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreLikeSection(
+    more: com.watermelon.data.listening.MoreLike,
+    onArtistClick: (com.watermelon.data.listening.TasteArtist) -> Unit,
+    onPlay: (List<Song>) -> Unit
+) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().pressable(onClickLabel = "Open ${more.artist.name}") { onArtistClick(more.artist) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                if (!more.artist.imageUrl.isNullOrBlank()) {
+                    AsyncImage(model = more.artist.imageUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("More like", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(more.artist.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(more.mixes, key = { it.kind + it.title }) { mix ->
+                Column(Modifier.width(170.dp).pressable(onClickLabel = "Play ${mix.title}") { onPlay(mix.songs) }) {
+                    MixArt(mix)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (mix.kind == "radio") "Radio · ${mix.songs.size} songs" else "Mix · ${mix.songs.size} songs",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(mix.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** Square mix art in Watermelon colours: overlapping artist photos for Radio, a photo with a title band otherwise. */
+@Composable
+private fun MixArt(mix: com.watermelon.data.listening.TasteMix) {
+    val palettes = listOf(
+        listOf(Color(0xFFFF4F6D), Color(0xFFB3123A)),
+        listOf(Color(0xFF2FBF71), Color(0xFF0E5A34)),
+        listOf(Color(0xFFFFB547), Color(0xFFE0592A)),
+        listOf(Color(0xFF7C7CFF), Color(0xFF2B2D7A))
+    )
+    val bg = palettes[(mix.title.hashCode() and 0x7fffffff) % palettes.size]
+    Box(
+        Modifier.size(170.dp).clip(RoundedCornerShape(14.dp)).background(androidx.compose.ui.graphics.Brush.linearGradient(bg))
+    ) {
+        if (mix.kind == "radio" && mix.images.isNotEmpty()) {
+            // Up to three round photos, the main artist in the middle and larger.
+            val imgs = mix.images
+            imgs.getOrNull(1)?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp, bottom = 18.dp).size(64.dp).clip(CircleShape)) }
+            imgs.getOrNull(2)?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp, bottom = 18.dp).size(64.dp).clip(CircleShape)) }
+            AsyncImage(imgs[0], null, contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.Center).padding(bottom = 18.dp).size(92.dp).clip(CircleShape)
+                    .background(Color.White).padding(3.dp).clip(CircleShape))
+            Text("RADIO", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black, letterSpacing = 2.sp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+        } else {
+            val img = mix.images.firstOrNull() ?: mix.songs.firstOrNull()?.coverUrl
+            if (!img.isNullOrBlank()) AsyncImage(img, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, bg[1].copy(alpha = 0.92f)))))
+        }
+        Text(
+            mix.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+            modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
+        )
     }
 }

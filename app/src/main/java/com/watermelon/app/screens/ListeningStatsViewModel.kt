@@ -46,6 +46,7 @@ class ListeningStatsViewModel @Inject constructor(
             }
             _state.update { it.copy(loading = false, weeks = weeks) }
             select(weeks.first())
+            repository.upload() // copy the latest to the database too
         }
     }
 

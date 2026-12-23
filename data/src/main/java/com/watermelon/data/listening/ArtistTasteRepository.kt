@@ -125,7 +125,8 @@ class ArtistTasteRepository @Inject constructor(
             names.putIfAbsent(key, display)
         }
         // Listening: minutes, with the last two weeks counting double.
-        listeningLog.since(since).filter { it.listenedMs >= ListeningStats.MIN_PLAY_MS }.forEach {
+        ListeningStats.mergePieces(listeningLog.since(since).map { Play(it.songId, it.title, it.artist, it.coverUrl, it.listenedMs, it.playedAt) })
+            .filter { it.listenedMs >= ListeningStats.MIN_PLAY_MS }.forEach {
             val recent = now - it.playedAt < 14L * 86_400_000
             add(it.artist, (it.listenedMs / 60_000.0).coerceAtMost(8.0) * (if (recent) 2.0 else 1.0))
         }

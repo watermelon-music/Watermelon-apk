@@ -140,6 +140,15 @@ class UserActionsRepositoryImpl @Inject constructor(
         // Permanent local log first (stats, Recap, favourite artists); cloud copy below.
         val listenedMs = if (song.durationMs > 0) listenedDurationMs.coerceIn(0, song.durationMs) else listenedDurationMs.coerceAtLeast(0)
         val logId = runCatching {
+            // The player reports a play in pieces (0 s at the start, then +10 s): add each piece to
+            // the same play instead of making a new one.
+            val now = System.currentTimeMillis()
+            val last = if (listenedMs > 0) listeningLog.latest() else null
+            if (last != null && last.songId == song.id &&
+                now - last.playedAt < maxOf(song.durationMs, last.listenedMs + listenedMs) + 10 * 60_000L) {
+                listeningLog.addListened(last.id, listenedMs)
+                return@runCatching null
+            }
             listeningLog.insert(
                 com.watermelon.data.local.entity.ListeningLogEntity(
                     songId = song.id, title = song.title, artist = song.artistName, coverUrl = song.coverUrl,

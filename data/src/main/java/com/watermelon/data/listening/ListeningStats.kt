@@ -62,6 +62,23 @@ data class ListeningSummary(
 
 object ListeningStats {
 
+    /**
+     * Joins the pieces of one play: older builds saved a song as 0 s + 10 s + 10 s ... rows.
+     * Rows of the same song in a row, less than 10 minutes apart, become one play.
+     */
+    fun mergePieces(rows: List<Play>): List<Play> {
+        val out = ArrayList<Play>(rows.size)
+        var lastSeen = 0L
+        for (r in rows.sortedBy { it.playedAt }) {
+            val cur = out.lastOrNull()
+            if (cur != null && cur.songId == r.songId && r.playedAt - lastSeen < 10 * 60_000L) {
+                out[out.size - 1] = cur.copy(listenedMs = cur.listenedMs + r.listenedMs, coverUrl = cur.coverUrl ?: r.coverUrl)
+            } else out += r
+            lastSeen = r.playedAt
+        }
+        return out
+    }
+
     /** Plays shorter than this don't count (skips and accidental taps). */
     const val MIN_PLAY_MS = 30_000L
 

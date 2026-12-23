@@ -52,4 +52,19 @@ class ListeningStatsTest {
         assertEquals(LocalDate.parse("2026-12-27"), b)
         assertTrue(ListeningStats.summarize(emptyList(), a, b, zone).isEmpty)
     }
+
+    @Test
+    fun `pieces of one play are joined, separate plays stay separate`() {
+        val t = 1_800_000_000_000L
+        fun p(id: String, ms: Long, at: Long) = Play(id, id, "A", null, ms, at)
+        val rows = listOf(
+            p("x", 0, t), p("x", 10_000, t + 10_000), p("x", 10_000, t + 20_000), p("x", 10_000, t + 30_000),
+            p("y", 0, t + 40_000), p("y", 10_000, t + 50_000),
+            p("x", 0, t + 60 * 60_000) // same song an hour later: a new play
+        )
+        val merged = ListeningStats.mergePieces(rows)
+        assertEquals(3, merged.size)
+        assertEquals(30_000L, merged[0].listenedMs)
+        assertEquals(10_000L, merged[1].listenedMs)
+    }
 }

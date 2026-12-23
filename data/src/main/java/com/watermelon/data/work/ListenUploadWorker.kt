@@ -23,11 +23,13 @@ class ListenUploadWorker(context: Context, params: WorkerParameters) : Coroutine
     @InstallIn(SingletonComponent::class)
     interface Deps {
         fun listening(): ListeningRepository
+        fun library(): com.watermelon.data.cloud.LibrarySync
     }
 
     override suspend fun doWork(): Result {
-        EntryPointAccessors.fromApplication(applicationContext, Deps::class.java).listening().upload()
-            .onFailure { Timber.w(it, "ListenUploadWorker failed") }
+        val deps = EntryPointAccessors.fromApplication(applicationContext, Deps::class.java)
+        deps.listening().upload().onFailure { Timber.w(it, "ListenUploadWorker failed") }
+        deps.library().sync()
         return Result.success()
     }
 

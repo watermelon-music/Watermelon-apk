@@ -67,7 +67,8 @@ class DownloadRepositoryImpl @Inject constructor(
     private val urlExtractor: UrlExtractorRepository,
     private val audioCache: AudioCacheHolder,
     @ApplicationContext private val context: Context,
-    private val activityLog: com.watermelon.data.listening.ActivityLog
+    private val activityLog: com.watermelon.data.listening.ActivityLog,
+    private val librarySync: dagger.Lazy<com.watermelon.data.cloud.LibrarySync>
 ) : DownloadRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -280,6 +281,7 @@ class DownloadRepositoryImpl @Inject constructor(
         }
 
     private suspend fun record(song: Song, file: File) {
+        librarySync.get().soon()
         downloadDao.insert(
             DownloadedSongEntity(
                 songId = song.id,
@@ -299,6 +301,7 @@ class DownloadRepositoryImpl @Inject constructor(
     private fun clearState(songId: String) = _downloadStates.update { it - songId }
 
     override suspend fun deleteDownload(songId: String): Result<Unit> = runCatching {
+        librarySync.get().soon()
         val entity = downloadDao.getById(songId)
         if (entity != null) {
             val path = entity.localFilePath

@@ -23,7 +23,8 @@ import javax.inject.Singleton
 class RadioStationRepositoryImpl @Inject constructor(
     private val dao: RadioStationDao,
     private val client: SupabaseClient,
-    private val activityLog: com.watermelon.data.listening.ActivityLog
+    private val activityLog: com.watermelon.data.listening.ActivityLog,
+    private val librarySync: dagger.Lazy<com.watermelon.data.cloud.LibrarySync>
 ) : RadioStationRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -43,6 +44,7 @@ class RadioStationRepositoryImpl @Inject constructor(
     override suspend fun addFavorite(station: RadioStation) {
         val uuid = station.stationuuid ?: "${station.name}_${station.url}"
         dao.insertStation(station.toEntity("favorite"))
+        librarySync.get().soon()
         val userId = getUserId()
         if (userId != null) {
             runCatching {
@@ -63,6 +65,7 @@ class RadioStationRepositoryImpl @Inject constructor(
 
     override suspend fun removeFavorite(stationUuid: String) {
         dao.removeFavorite(stationUuid)
+        librarySync.get().radioRemoved(stationUuid)
         val userId = getUserId()
         if (userId != null) {
             runCatching {

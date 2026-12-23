@@ -30,7 +30,8 @@ class UserActionsRepositoryImpl @Inject constructor(
     private val client: SupabaseClient,
     private val accountGuard: com.watermelon.data.session.AccountDataGuard,
     private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
-    private val activityLog: com.watermelon.data.listening.ActivityLog
+    private val activityLog: com.watermelon.data.listening.ActivityLog,
+    private val librarySync: dagger.Lazy<com.watermelon.data.cloud.LibrarySync>
 ) : UserActionsRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -46,6 +47,7 @@ class UserActionsRepositoryImpl @Inject constructor(
                     accountGuard.ensureOwner(status.session.user?.id)
                     syncUnsynced()
                     pullRemoteFavorites()
+                    librarySync.get().sync()
                 }
             }
         }
@@ -81,6 +83,7 @@ class UserActionsRepositoryImpl @Inject constructor(
 
     override suspend fun addToFavorites(song: Song): Result<Unit> = runCatching {
         activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.LIKE, song.artistName)
+        librarySync.get().soon()
         val insertedId = userActionDao.insert(
             UserActionEntity(
                 songId = song.id,
@@ -112,6 +115,7 @@ class UserActionsRepositoryImpl @Inject constructor(
 
     override suspend fun removeFromFavorites(songId: String): Result<Unit> = runCatching {
         userActionDao.removeFavorite(songId)
+        librarySync.get().favoriteRemoved(songId)
         val userId = getUserId()
         if (userId != null) {
             runCatching {

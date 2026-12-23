@@ -49,6 +49,17 @@ class AuthRepositoryImpl @Inject constructor(
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * Password of a sign-up still waiting for its email confirmation, so the app can sign in by
+     * itself afterwards. Only in memory: it is never written to the phone.
+     */
+    @Volatile private var signUpPassword: String? = null
+
+    init {
+        // Earlier versions stored the password on the phone.
+        if (prefs.contains(KEY_PASSWORD)) prefs.edit().remove(KEY_PASSWORD).apply()
+    }
+
     override val isPremium: Flow<Boolean>
         get() = getCurrentUser().map { user -> user?.plan != null && user.plan != SubscriptionPlan.FREE }
 
@@ -80,11 +91,11 @@ class AuthRepositoryImpl @Inject constructor(
         if (!hasSession) {
             kotlin.runCatching { client.auth.signOut() }
         }
+        signUpPassword = password.takeIf { !hasSession }
         prefs.edit()
             .putBoolean(KEY_LOGGED_IN, hasSession)
             .putBoolean(KEY_EMAIL_VERIFIED, verified)
             .putString(KEY_EMAIL, email)
-            .putString(KEY_PASSWORD, password)
             .apply()
         Unit
     }
@@ -100,8 +111,7 @@ class AuthRepositoryImpl @Inject constructor(
 
         val userId = session?.user?.id
         if (userId != null && isProfileBanned(userId)) {
-            client.auth.signOut()
-            prefs.edit().clear().apply()
+            endSession()
             throw IllegalStateException("Account has been banned.")
         }
 
@@ -109,9 +119,27 @@ class AuthRepositoryImpl @Inject constructor(
             .putBoolean(KEY_LOGGED_IN, hasSession)
             .putBoolean(KEY_EMAIL_VERIFIED, verified)
             .putString(KEY_EMAIL, email)
-            .putString(KEY_PASSWORD, password)
             .apply()
         Unit
+    }
+
+    /**
+     * Ends the login on this phone, also when the server can't be reached. It doesn't wipe the
+     * account's likes and plays: that happens on a real sign-out or deletion, or when another
+     * account signs in (see AccountDataGuard).
+     */
+    private suspend fun endSession() {
+        runCatching { client.auth.signOut() }.onFailure {
+            Timber.w(it, "Server sign-out failed; ending the login on this phone")
+            runCatching { client.auth.clearSession() }
+        }
+        signUpPassword = null
+        prefs.edit().clear().apply()
+    }
+
+    private fun isNetworkError(e: Throwable?): Boolean {
+        val msg = e?.message?.lowercase() ?: ""
+        return e is java.io.IOException || NETWORK_HINTS.any { it in msg }
     }
 
     override suspend fun signOut(): Result<Unit> = runCatching {
@@ -121,10 +149,12 @@ class AuthRepositoryImpl @Inject constructor(
             listening.get().upload().onFailure { Timber.w(it, "Upload before sign-out failed") }
             librarySync.get().sync()
         } ?: Timber.w("Upload before sign-out timed out")
-        client.auth.signOut()
-        prefs.edit().clear().apply()
-        // The next person to sign in on this phone must not see this account's mixes or likes.
-        accountGuard.get().ensureOwner(null)
+        // All or nothing, even if the screen that asked for it closes half-way.
+        withContext(kotlinx.coroutines.NonCancellable) {
+            endSession()
+            // The next person to sign in on this phone must not see this account's mixes or likes.
+            accountGuard.get().ensureOwner(null)
+        }
         Unit
     }
 
@@ -161,34 +191,21 @@ class AuthRepositoryImpl @Inject constructor(
         val user = client.auth.currentUserOrNull()
         if (user != null) {
             // Session exists. Make sure it isn't a ghost from a deleted account.
-            if (fresh.isFailure) {
-                val ex = fresh.exceptionOrNull()
-                val msg = ex?.message?.lowercase() ?: ""
-                val isNetworkError = ex is java.io.IOException ||
-                    msg.contains("unable to resolve") ||
-                    msg.contains("timeout") ||
-                    msg.contains("connection") ||
-                    msg.contains("unreachable") ||
-                    msg.contains("ssl") ||
-                    msg.contains("handshake") ||
-                    msg.contains("network")
-                if (!isNetworkError) {
-                    // Auth-level failure (user deleted, token revoked) — purge
-                    kotlin.runCatching { client.auth.signOut() }
-                    prefs.edit().clear().apply()
-                    return false
-                }
+            if (fresh.isFailure && !isNetworkError(fresh.exceptionOrNull())) {
+                // Auth-level failure (user deleted, token revoked): the login is over.
+                endSession()
+                return false
             }
             val verified = user.emailConfirmedAt != null
             prefs.edit().putBoolean(KEY_EMAIL_VERIFIED, verified).apply()
             return verified
         }
         // No live session — most likely the signup didn't create one because
-        // email confirmation is required. Auto-sign in with stored credentials
-        // so the user actually has a real session before we let them into Home.
+        // email confirmation is required. Sign in with the password they just chose, if the app
+        // is still the same process; otherwise they type it on the login screen.
         return runCatching {
             val email = prefs.getString(KEY_EMAIL, null) ?: return false
-            val password = prefs.getString(KEY_PASSWORD, null) ?: return false
+            val password = signUpPassword ?: return false
             client.auth.signInWith(Email) {
                 this.email = email
                 this.password = password
@@ -200,9 +217,7 @@ class AuthRepositoryImpl @Inject constructor(
                 .putBoolean(KEY_LOGGED_IN, hasSession)
                 .putBoolean(KEY_EMAIL_VERIFIED, verified)
                 .apply()
-            if (verified) {
-                prefs.edit().remove(KEY_PASSWORD).apply()
-            }
+            if (verified) signUpPassword = null
             verified
         }.onFailure { timber.log.Timber.e(it, "Auto sign-in after verification failed") }
             .getOrDefault(false)
@@ -278,33 +293,39 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteAccount(): Result<Unit> = runCatching {
-        val token = getCurrentAccessToken() ?: throw IllegalStateException("No session")
-        val base = BuildConfig.WATERMELON_API_URL.removeSuffix("/")
-        val url = "$base/auth/delete-user"
+        withContext(kotlinx.coroutines.NonCancellable) {
+            var code = try {
+                requestDeletion()
+            } catch (e: java.io.IOException) {
+                Timber.w(e, "Account deletion: server not reached")
+                throw IllegalStateException("Couldn't reach the server, so your account was not confirmed as deleted. Check your connection and try again.")
+            }
+            if (code == 401) {
+                // Old token, or the account is already gone: a fresh token tells which.
+                val fresh = runCatching { client.auth.refreshCurrentSession() }
+                if (fresh.isSuccess) code = requestDeletion()
+                else if (!isNetworkError(fresh.exceptionOrNull())) {
+                    endSession()
+                    throw IllegalStateException("Your login has expired. Sign in again to delete your account.")
+                }
+            }
+            check(code in 200..299) { "Your account wasn't deleted (error $code). Please try again." }
+            // Confirmed deleted: end the login (a stale one breaks later sign-ins) and wipe the phone.
+            endSession()
+            accountGuard.get().ensureOwner(null)
+        }
+        Unit
+    }
+
+    /** Asks the server to delete the signed-in account; returns the HTTP status. */
+    private suspend fun requestDeletion(): Int {
+        val token = getCurrentAccessToken() ?: throw IllegalStateException("Sign in again to delete your account.")
         val request = Request.Builder()
-            .url(url)
+            .url("${BuildConfig.WATERMELON_API_URL.removeSuffix("/")}/auth/delete-user")
             .addHeader("Authorization", "Bearer $token")
             .delete()
             .build()
-        val response = withContext(Dispatchers.IO) {
-            httpClient.newCall(request).execute()
-        }
-        if (!response.isSuccessful) {
-            val bodyString = response.body?.string() ?: ""
-            throw IllegalStateException("Delete failed: ${response.code} - $bodyString")
-        }
-        response.body?.close()
-        Unit
-    }.also {
-        // Wipe local state - the backend already deleted the user on Supabase.
-        // MUST sign out to clear the in-memory session, otherwise the old
-        // (now-deleted) user's session stays cached and corrupts all future
-        // auth calls (FK violations on playlists, duplicate-delete failures, etc.)
-        // .also runs unconditionally so the leak is fixed even when the
-        // server-side delete fails (e.g. stale token for already-deleted user).
-        kotlin.runCatching { client.auth.signOut() }
-        kotlin.runCatching { accountGuard.get().ensureOwner(null) }
-        prefs.edit().clear().apply()
+        return withContext(Dispatchers.IO) { httpClient.newCall(request).execute().use { it.code } }
     }
 
     override fun isAuthenticated(): Flow<Boolean> {
@@ -315,12 +336,11 @@ class AuthRepositoryImpl @Inject constructor(
             .map { status ->
                 val authed = status is SessionStatus.Authenticated
                 if (authed) {
-                    val verified = (status as SessionStatus.Authenticated)
-                        .session.user?.emailConfirmedAt != null
-                    prefs.edit()
-                        .putBoolean(KEY_LOGGED_IN, true)
-                        .putBoolean(KEY_EMAIL_VERIFIED, verified)
-                        .apply()
+                    val user = (status as SessionStatus.Authenticated).session.user
+                    prefs.edit().putBoolean(KEY_LOGGED_IN, true).apply {
+                        // Without user details the session says nothing about the email.
+                        if (user != null) putBoolean(KEY_EMAIL_VERIFIED, user.emailConfirmedAt != null)
+                    }.apply()
                 } else {
                     prefs.edit()
                         .putBoolean(KEY_LOGGED_IN, false)
@@ -339,32 +359,15 @@ class AuthRepositoryImpl @Inject constructor(
             when (status) {
                 is SessionStatus.Authenticated -> {
                     val supaUser = status.session.user ?: return@combine null
-                    
-                    // 1. Emit cached profile instantly if available
-                    val cachedPlan = prefs.getString(KEY_PLAN, null)
-                    if (cachedPlan != null) {
-                        val cachedUser = User(
-                            id = prefs.getString(KEY_USER_ID, supaUser.id) ?: supaUser.id,
-                            email = supaUser.email ?: "",
-                            username = prefs.getString(KEY_USERNAME, "User") ?: "User",
-                            displayName = prefs.getString(KEY_DISPLAY_NAME, "User") ?: "User",
-                            avatarUrl = prefs.getString(KEY_AVATAR_URL, null),
-                            plan = runCatching { SubscriptionPlan.valueOf(cachedPlan) }.getOrDefault(SubscriptionPlan.FREE),
-                            planExpiresAt = null // we'll rely on backend refresh for accurate expiry
-                        )
-                        // This will emit fast and remove splash screen blocking
+
+                    val profile = fetchProfile(supaUser.id).getOrElse {
+                        // Not known right now (offline): the last known profile, never made-up values.
+                        Timber.w(it, "Profile unavailable; using the saved one")
+                        return@combine savedUser(supaUser.id, supaUser.email)
                     }
 
-                    // 2. Fetch fresh profile from Supabase
-                    val profile = runCatching {
-                        client.postgrest.from("profiles")
-                            .select { filter { eq("id", supaUser.id) } }
-                            .decodeSingleOrNull<ProfileRow>()
-                    }.getOrNull()
-
                     if (profile?.is_banned == true) {
-                        client.auth.signOut()
-                        prefs.edit().clear().apply()
+                        endSession()
                         return@combine null
                     }
 
@@ -372,25 +375,19 @@ class AuthRepositoryImpl @Inject constructor(
                         SubscriptionPlan.valueOf(profile?.plan ?: "FREE")
                     }.getOrDefault(SubscriptionPlan.FREE)
 
-                    val googleAvatar = supaUser.userMetadata?.get("avatar_url")?.jsonPrimitive?.contentOrNull
-                        ?: supaUser.userMetadata?.get("picture")?.jsonPrimitive?.contentOrNull
-                    val googleName = supaUser.userMetadata?.get("full_name")?.jsonPrimitive?.contentOrNull
-                        ?: supaUser.userMetadata?.get("name")?.jsonPrimitive?.contentOrNull
-
-                    // 3. Update Cache
                     prefs.edit()
                         .putString(KEY_PLAN, plan.name)
                         .putString(KEY_USER_ID, supaUser.id)
-                        .putString(KEY_USERNAME, profile?.username ?: "User")
-                        .putString(KEY_DISPLAY_NAME, profile?.display_name ?: profile?.username ?: "User")
+                        .putString(KEY_USERNAME, profile?.username)
+                        .putString(KEY_DISPLAY_NAME, profile?.display_name ?: profile?.username)
                         .putString(KEY_AVATAR_URL, profile?.avatar_url)
                         .apply()
 
                     return@combine User(
                         id = supaUser.id,
                         email = supaUser.email ?: "",
-                        username = profile?.username ?: "User",
-                        displayName = profile?.display_name ?: profile?.username ?: "User",
+                        username = profile?.username,
+                        displayName = profile?.display_name ?: profile?.username,
                         avatarUrl = profile?.avatar_url,
                         plan = plan,
                         planExpiresAt = profile?.plan_expires_at
@@ -401,14 +398,37 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun isProfileBanned(userId: String): Boolean {
-        val profile = runCatching {
+    /** The profile row: success(null) = there is none; failure = it couldn't be loaded. */
+    private suspend fun fetchProfile(userId: String): Result<ProfileRow?> = try {
+        Result.success(
             client.postgrest.from("profiles")
                 .select { filter { eq("id", userId) } }
                 .decodeSingleOrNull<ProfileRow>()
-        }.getOrNull()
-        return profile?.is_banned == true
+        )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
+
+    /** The profile as last loaded for this account; names stay null if it never was. */
+    private fun savedUser(userId: String, email: String?): User {
+        val mine = prefs.getString(KEY_USER_ID, null) == userId
+        // Earlier versions saved "User" when the profile couldn't be loaded.
+        fun saved(key: String) = prefs.getString(key, null)?.takeIf { mine && it != "User" }
+        return User(
+            id = userId,
+            email = email ?: "",
+            username = saved(KEY_USERNAME),
+            displayName = saved(KEY_DISPLAY_NAME),
+            avatarUrl = saved(KEY_AVATAR_URL),
+            plan = runCatching { SubscriptionPlan.valueOf(saved(KEY_PLAN) ?: "FREE") }.getOrDefault(SubscriptionPlan.FREE),
+            planExpiresAt = null
+        )
+    }
+
+    private suspend fun isProfileBanned(userId: String): Boolean =
+        fetchProfile(userId).getOrNull()?.is_banned == true
 
     override suspend fun getCurrentUserId(): String? {
         return client.auth.currentUserOrNull()?.id
@@ -421,14 +441,12 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun refreshUser(): User? {
         val supaUser = client.auth.currentUserOrNull() ?: return null
-        val profile = runCatching {
-            client.postgrest.from("profiles")
-                .select { filter { eq("id", supaUser.id) } }
-                .decodeSingleOrNull<ProfileRow>()
-        }.getOrNull()
+        val profile = fetchProfile(supaUser.id).getOrElse {
+            Timber.w(it, "Profile refresh failed")
+            return savedUser(supaUser.id, supaUser.email)
+        }
         if (profile?.is_banned == true) {
-            client.auth.signOut()
-            prefs.edit().clear().apply()
+            endSession()
             return null
         }
         val user = User(
@@ -501,6 +519,7 @@ class AuthRepositoryImpl @Inject constructor(
 
     companion object {
         const val SIGN_OUT_UPLOAD_MS = 15_000L
+        private val NETWORK_HINTS = listOf("unable to resolve", "timeout", "connection", "unreachable", "ssl", "handshake", "network")
         private const val PREFS_NAME = "watermelon_auth"
         private const val KEY_LOGGED_IN = "is_logged_in"
         private const val KEY_EMAIL_VERIFIED = "auth_email_verified"

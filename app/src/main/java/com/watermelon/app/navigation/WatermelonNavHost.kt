@@ -370,8 +370,11 @@ fun WatermelonNavHost(
         composable(Routes.RECAP) {
             com.watermelon.app.screens.RecapScreen(onClose = { navController.popBackStack() })
         }
-        composable(Routes.CREATE_PLAYLIST) {
-            val libraryViewModel: LibraryViewModel = hiltViewModel(navController.getBackStackEntry(Routes.LIBRARY))
+        composable(Routes.CREATE_PLAYLIST) { entry ->
+            // The Library's own ViewModel when we came from there (it shows the result message).
+            // From the player there may be no Library screen to share it with.
+            val library = remember(entry) { runCatching { navController.getBackStackEntry(Routes.LIBRARY) }.getOrNull() }
+            val libraryViewModel: LibraryViewModel = hiltViewModel(library ?: entry)
             CreatePlaylistScreen(
                 onBack = { navController.popBackStack() },
                 onCreate = { name ->

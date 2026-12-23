@@ -12,6 +12,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,6 +92,7 @@ class RadioViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(RadioUiState())
     val uiState: StateFlow<RadioUiState> = _uiState.asStateFlow()
 
+    private var globalJob: Job? = null
     private var searchJob: Job? = null
     private var genreJob: Job? = null
     private var countryJob: Job? = null
@@ -118,9 +120,11 @@ class RadioViewModel @Inject constructor(
     }
 
     fun loadGlobal() {
-        viewModelScope.launch {
+        // A slower answer for the previous language must not replace this one.
+        globalJob?.cancel()
+        globalJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
-            runCatching {
+            val loaded = runCatching { kotlinx.coroutines.coroutineScope {
                 val lang = language
                 val trending = async {
                     if (lang == null) api.getTrending(limit = 20).playable()
@@ -133,7 +137,9 @@ class RadioViewModel @Inject constructor(
                         .ifEmpty { api.getTopVoted(limit = 40).playable() }
                 }
                 trending.await() to top.await()
-            }.onSuccess { (trending, top) ->
+            } }
+            ensureActive()
+            loaded.onSuccess { (trending, top) ->
                 _uiState.update { it.copy(trending = trending, topVoted = top, isLoading = false) }
             }.onFailure { e ->
                 Timber.e(e, "Radio global load failed")
@@ -168,6 +174,7 @@ class RadioViewModel @Inject constructor(
         _uiState.update { it.copy(genreStations = emptyList(), isGenreLoading = true) }
         genreJob = viewModelScope.launch {
             val stations = runCatching { genreStations(tag) }.getOrDefault(emptyList())
+            ensureActive() // cancelled: a newer choice owns the list and the spinner
             _uiState.update { it.copy(genreStations = stations, isGenreLoading = false) }
         }
     }
@@ -187,6 +194,7 @@ class RadioViewModel @Inject constructor(
             val stations = runCatching { genreStations(tag) }
                 .onFailure { Timber.e(it, "Radio genre $tag failed") }
                 .getOrDefault(emptyList())
+            ensureActive()
             _uiState.update { it.copy(genreStations = stations, isGenreLoading = false) }
         }
     }
@@ -194,7 +202,7 @@ class RadioViewModel @Inject constructor(
     fun selectCountry(country: RadioCountry?) {
         countryJob?.cancel()
         if (country == null) {
-            _uiState.update { it.copy(selectedCountry = null, countryStations = emptyList()) }
+            _uiState.update { it.copy(selectedCountry = null, countryStations = emptyList(), isCountryLoading = false) }
             return
         }
         _uiState.update { it.copy(selectedCountry = country, countryStations = emptyList(), isCountryLoading = true) }
@@ -205,6 +213,7 @@ class RadioViewModel @Inject constructor(
             }.map { it.playable() }
                 .onFailure { Timber.e(it, "Radio country ${country.name} failed") }
                 .getOrDefault(emptyList())
+            ensureActive()
             _uiState.update { it.copy(countryStations = stations, isCountryLoading = false) }
         }
     }
@@ -222,6 +231,7 @@ class RadioViewModel @Inject constructor(
             val results = runCatching { api.searchStations(name = query.trim(), limit = 50).playable() }
                 .onFailure { Timber.e(it, "Radio search failed") }
                 .getOrDefault(emptyList())
+            ensureActive()
             _uiState.update { it.copy(searchResults = results, isSearching = false) }
         }
     }

@@ -26,13 +26,15 @@ class FriendNotifier @Inject constructor(@ApplicationContext private val context
     private val prefs = context.getSharedPreferences("friend_notifier", Context.MODE_PRIVATE)
 
     fun showNew(notices: List<Notice>, incoming: List<FriendRequest>) {
+        // Without permission nothing is shown, so nothing counts as seen either.
+        if (!allowed()) return
         val seen = prefs.getStringSet(KEY_SEEN, emptySet()).orEmpty()
         val firstRun = !prefs.contains(KEY_SEEN)
         val all = notices.map { "n:${it.id}" } + incoming.map { "r:${it.id}" }
         val fresh = all.filterNot { it in seen }
         // Remember current ones only (bounded); on the very first run, don't flood with old items.
         prefs.edit().putStringSet(KEY_SEEN, (seen + all).toList().takeLast(200).toSet()).apply()
-        if (firstRun || fresh.isEmpty() || !allowed()) return
+        if (firstRun || fresh.isEmpty()) return
 
         ensureChannel()
         notices.filter { "n:${it.id}" in fresh }.forEach { n ->

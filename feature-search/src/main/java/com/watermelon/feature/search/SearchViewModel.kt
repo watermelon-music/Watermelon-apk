@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import com.watermelon.domain.repository.AuthRepository
 import com.watermelon.domain.model.SubscriptionPlan
@@ -105,6 +106,7 @@ class SearchViewModel @Inject constructor(
                         SearchCategory.ARTISTS -> searchArtists(query)
                     }
                 } else {
+                    artistJob?.cancel()
                     _artistResults.value = emptyList()
                 }
             }
@@ -117,10 +119,15 @@ class SearchViewModel @Inject constructor(
             .onFailure { _playlistResults.value = emptyList() }
     }
 
+    private var artistJob: kotlinx.coroutines.Job? = null
+
     private fun searchArtists(query: String) {
-        viewModelScope.launch {
-            artistRepository.searchArtists(query)
-                .onSuccess { _artistResults.value = it }
+        artistJob?.cancel()
+        artistJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(300) // wait for a pause in typing, like the song search
+            val found = artistRepository.searchArtists(query)
+            ensureActive() // the text changed meanwhile: a newer search is on its way
+            found.onSuccess { _artistResults.value = it }
                 .onFailure { _artistResults.value = emptyList() }
         }
     }

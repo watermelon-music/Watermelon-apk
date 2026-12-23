@@ -14,21 +14,21 @@ interface DownloadRepository {
     /** Live state of every song that is queued, downloading or failed in this session. */
     val downloadStates: StateFlow<Map<String, SongDownloadState>>
 
-    /** The current (or last finished) playlist batch, null if none was started. */
-    val playlistProgress: StateFlow<PlaylistDownloadProgress?>
+    /** Playlist downloads of this session (running or finished), by playlist id. */
+    val playlistProgress: StateFlow<Map<String, PlaylistDownloadProgress>>
 
     /** State of one song, checking the file on disk for finished downloads. */
     suspend fun stateOf(songId: String): SongDownloadState
 
     /**
      * Queues the songs that are not downloaded yet, in order, and skips the rest.
-     * With [playlistName] the batch is tracked in [playlistProgress] and announced
-     * with a notification when it finishes.
+     * With [playlistId] the batch is tracked in [playlistProgress] and announced with a
+     * notification when it finishes. The queue survives the app being closed.
      */
-    suspend fun enqueue(songs: List<Song>, playlistName: String? = null): EnqueueResult
+    suspend fun enqueue(songs: List<Song>, playlistId: String? = null, playlistName: String? = null): EnqueueResult
 
-    /** Stops the current batch: queued songs are dropped, the song in progress is cancelled. */
-    fun cancelAll()
+    /** Stops downloading a playlist, except songs that something else asked for too. */
+    fun cancelPlaylist(playlistId: String)
 
     /** Queues again every song whose download failed. */
     suspend fun retryFailed(): EnqueueResult

@@ -114,6 +114,8 @@ class PlaylistRepositoryImpl @Inject constructor(
     private val prefs = context.getSharedPreferences("watermelon_playlists", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val _playlists = MutableStateFlow(loadLocalCache())
+    private val _playlistsReady = MutableStateFlow(_playlists.value.isNotEmpty())
+    override val playlistsReady: kotlinx.coroutines.flow.StateFlow<Boolean> = _playlistsReady
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -131,6 +133,8 @@ class PlaylistRepositoryImpl @Inject constructor(
             client.auth.sessionStatus.collect { status ->
                 if (status is SessionStatus.Authenticated) {
                     kotlin.runCatching { refreshPlaylists() }.onFailure { Timber.e(it, "Playlist session refresh failed") }
+                } else if (status !is SessionStatus.LoadingFromStorage) {
+                    _playlistsReady.value = true
                 }
             }
         }
@@ -468,7 +472,7 @@ class PlaylistRepositoryImpl @Inject constructor(
             }.onFailure { Timber.e(it, "deletePlaylist failed for playlistId=$playlistId") }
         }
 
-    override suspend fun sharePlaylist(playlistId: String): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun sharePlaylist(playlistId: String): Result<String> = withContext(Dispatchers.IO + cloudFlags.pinned()) {
         if (isPhone(playlistId)) {
             return@withContext Result.failure(IllegalStateException("Playlists from your phone stay on your phone, so they can't be shared"))
         }
@@ -585,7 +589,7 @@ class PlaylistRepositoryImpl @Inject constructor(
         return own + shared
     }
 
-    override suspend fun setCollaborative(playlistId: String, enabled: Boolean): Result<Playlist> = withContext(Dispatchers.IO) {
+    override suspend fun setCollaborative(playlistId: String, enabled: Boolean): Result<Playlist> = withContext(Dispatchers.IO + cloudFlags.pinned()) {
         runCatching {
             if (isPhone(playlistId)) throw IllegalStateException("Playlists from your phone can't be collaborative")
             val playlist = _playlists.value.firstOrNull { it.id == playlistId } ?: throw IllegalStateException("Playlist not found")
@@ -759,8 +763,12 @@ class PlaylistRepositoryImpl @Inject constructor(
     }
 
     private suspend fun refreshPlaylists() {
-        runCatching { fetchRemotePlaylists() }.getOrNull()?.let { remote ->
+        val fetched = runCatching { fetchRemotePlaylists() }
+        // Loaded, or failed for now: either way there is nothing more to wait for.
+        if (fetched.isFailure) _playlistsReady.value = true
+        fetched.getOrNull()?.let { remote ->
             _playlists.value = remote
+            _playlistsReady.value = true
             saveLocalCache(remote)
             remote.forEach { playlist ->
                 playlistCacheDao.deleteSongsForPlaylist(playlist.id)

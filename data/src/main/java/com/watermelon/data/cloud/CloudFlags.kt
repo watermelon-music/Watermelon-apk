@@ -8,9 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.currentCoroutineContext
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * App-wide switches kept on the Cloudflare Worker (/v1/flags). `cloud_social` says whether
@@ -27,7 +30,18 @@ class CloudFlags @Inject constructor(
     private val prefs = context.getSharedPreferences("cloud_flags", Context.MODE_PRIVATE)
     @Volatile private var checked: Pair<String?, Long> = null to 0L
 
+    /**
+     * Add to a coroutine's context to keep one answer for a whole operation: a Blend that starts
+     * on Cloudflare must not finish on Supabase because the switch changed in between.
+     */
+    suspend fun pinned(): CoroutineContext = Pinned(socialOnCloud())
+
+    private class Pinned(val on: Boolean) : AbstractCoroutineContextElement(Pinned) {
+        companion object Key : CoroutineContext.Key<Pinned>
+    }
+
     suspend fun socialOnCloud(): Boolean {
+        currentCoroutineContext()[Pinned]?.let { return it.on }
         val me = authRepository.getCurrentUserId()
         val (who, at) = checked
         if (who != me || System.currentTimeMillis() - at > TEN_MINUTES) {

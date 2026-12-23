@@ -108,12 +108,14 @@ class BlendRepositoryImpl @Inject constructor(
     private val prefs = context.getSharedPreferences("blends", Context.MODE_PRIVATE)
     private val mutex = Mutex()
 
-    override suspend fun create(partnerId: String): Result<Playlist> = withContext(Dispatchers.IO) {
+    override suspend fun create(partnerId: String): Result<Playlist> = withContext(Dispatchers.IO + cloudFlags.pinned()) {
         mutex.withLock {
             runCatching {
                 val me = authRepository.getCurrentUserId() ?: throw IllegalStateException("Sign in to create a Blend")
                 if (partnerId == me) throw IllegalArgumentException("You can't Blend with yourself — share the link with a friend")
                 val partner = profile(partnerId) ?: throw IllegalStateException("No Watermelon user found for that Blend link")
+                // Checked before anything is saved, so a failure doesn't leave a half-made Blend.
+                if (myTaste().isEmpty()) throw IllegalStateException("Not enough listening yet — play and like a few songs, then try again")
                 val blend = try {
                     activeBlendWith(me, partnerId) ?: insertBlend(me, partnerId)
                 } catch (e: Exception) {
@@ -123,7 +125,6 @@ class BlendRepositoryImpl @Inject constructor(
                     return@runCatching playlistRepository.createBlend(partnerId).getOrThrow()
                 }
                 val mine = publishTaste(me)
-                if (mine.isEmpty()) throw IllegalStateException("Not enough listening yet — play and like a few songs, then try again")
 
                 blend.myPlaylist(me)?.let { existing ->
                     playlistRepository.getPlaylistById(existing).getOrNull()?.let { return@runCatching it }
@@ -146,7 +147,7 @@ class BlendRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun sync(force: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun sync(force: Boolean): Result<Unit> = withContext(Dispatchers.IO + cloudFlags.pinned()) {
         mutex.withLock {
             runCatching {
                 val me = authRepository.getCurrentUserId() ?: return@runCatching
@@ -207,7 +208,7 @@ class BlendRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun infoForPlaylist(playlistId: String): BlendInfo? = withContext(Dispatchers.IO) {
+    override suspend fun infoForPlaylist(playlistId: String): BlendInfo? = withContext(Dispatchers.IO + cloudFlags.pinned()) {
         runCatching {
             val me = authRepository.getCurrentUserId() ?: return@runCatching null
             val myProfile = profile(me)
@@ -245,11 +246,19 @@ class BlendRepositoryImpl @Inject constructor(
         }.onFailure { Timber.w(it, "Blend info failed") }.getOrNull()
     }
 
-    override suspend fun delete(playlistId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun delete(playlistId: String): Result<Unit> = withContext(Dispatchers.IO + cloudFlags.pinned()) {
         mutex.withLock {
             runCatching {
                 val me = authRepository.getCurrentUserId()
-                val blend = me?.let { id -> runCatching { myBlends(id) }.getOrDefault(emptyList()) }
+                // If the list can't be loaded, stop here: deleting only this copy would leave the
+                // Blend alive, and the next sync would bring it back.
+                val blend = me?.let { id ->
+                    runCatching { myBlends(id) }.getOrElse { e ->
+                        // supabase_blend_v2.sql not run: there is no Blend row, only the playlist.
+                        if ("blends" in e.message.orEmpty() && ("does not exist" in e.message.orEmpty() || "schema cache" in e.message.orEmpty())) emptyList()
+                        else throw IllegalStateException("Couldn't delete the Blend. Check your connection and try again.", e)
+                    }
+                }
                     ?.firstOrNull { it.deleted_at == null && it.myPlaylist(me) == playlistId }
                 if (blend != null && me != null && onCloud()) {
                     // Cloudflare tells the friend, sets the tombstone and removes this copy in one step.
@@ -353,8 +362,8 @@ class BlendRepositoryImpl @Inject constructor(
         return activeBlendWith(me, partnerId) ?: throw IllegalStateException("Couldn't save the Blend. Please try again.")
     }
 
-    /** Computes this user's taste from the phone and shares it (at most once a day unless forced). */
-    private suspend fun publishTaste(me: String, force: Boolean = true): List<BlendTasteSong> {
+    /** This user's taste, from the phone's likes and plays. */
+    private suspend fun myTaste(): List<BlendTasteSong> {
         val favorites = userActionDao.getFavorites().first().map {
             BlendTasteSong(it.songId, it.songTitle, it.songArtist, it.songCoverUrl, it.audioUrl, 0)
         }
@@ -362,7 +371,13 @@ class BlendRepositoryImpl @Inject constructor(
         val plays = playHistoryDao.getBetween(now - TimeUnit.DAYS.toMillis(HISTORY_DAYS), now).map {
             BlendTasteSong(it.songId, it.songTitle, it.songArtist, it.songCoverUrl, it.audioUrl, 0)
         }
-        val taste = BlendMixer.taste(favorites, plays)
+        return BlendMixer.taste(favorites, plays)
+    }
+
+    /** Shares this user's taste (at most once a day unless forced) and returns it. */
+    private suspend fun publishTaste(me: String, force: Boolean = true): List<BlendTasteSong> {
+        val taste = myTaste()
+        val now = System.currentTimeMillis()
         val lastPublished = prefs.getLong(KEY_TASTE_AT, 0L)
         if (taste.isNotEmpty() && (force || now - lastPublished > TimeUnit.HOURS.toMillis(TASTE_REPUBLISH_HOURS))) {
             val songs = taste.map { TasteSongRow(it.songId, it.title, it.artist, it.coverUrl, it.audioUrl, it.weight) }

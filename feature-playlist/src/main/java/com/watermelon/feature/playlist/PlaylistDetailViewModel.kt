@@ -142,8 +142,8 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
-    /** Progress of the running (or last) "download playlist" batch. */
-    val downloadProgress: StateFlow<com.watermelon.domain.model.PlaylistDownloadProgress?> = downloadRepository.playlistProgress
+    /** Progress of "download playlist", by playlist id. */
+    val downloadProgress: StateFlow<Map<String, com.watermelon.domain.model.PlaylistDownloadProgress>> = downloadRepository.playlistProgress
 
     /** Ids of songs saved on the device, to show how much of this playlist is offline. */
     val downloadedIds: StateFlow<Set<String>> = downloadRepository.getDownloads()
@@ -159,7 +159,7 @@ class PlaylistDetailViewModel @Inject constructor(
         val songs = current.songs.map { it.toSong() }
         if (songs.isEmpty()) return
         viewModelScope.launch {
-            val result = downloadRepository.enqueue(songs, playlistName = current.name)
+            val result = downloadRepository.enqueue(songs, playlistId = current.id, playlistName = current.name)
             _downloadMessage.value = when {
                 result.queued == 0 -> "All ${songs.size} songs are already downloaded"
                 result.alreadyDownloaded > 0 -> "Downloading ${result.queued} songs · ${result.alreadyDownloaded} already downloaded"
@@ -168,7 +168,9 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
-    fun cancelDownload() = downloadRepository.cancelAll()
+    fun cancelDownload() {
+        _playlist.value?.id?.let(downloadRepository::cancelPlaylist)
+    }
 
     /** Removes podcasts, trailers, vlogs and other non-songs from this (owned) playlist. */
     fun removeNonMusic() {
@@ -198,31 +200,48 @@ class PlaylistDetailViewModel @Inject constructor(
         .map { it?.id }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    /** Why there may be no songs to show; "empty playlist" is only true for [READY]. */
+    enum class LoadState { LOADING, READY, FAILED, GONE }
+
+    private val _loadState = MutableStateFlow(LoadState.LOADING)
+    val loadState: StateFlow<LoadState> = _loadState.asStateFlow()
+
     private var loadJob: Job? = null
 
     fun loadPlaylist(id: String) {
         loadJob?.cancel()
+        if (_playlist.value?.id != id) _loadState.value = LoadState.LOADING
         loadJob = viewModelScope.launch {
             playlistRepository.getPlaylistById(id)
                 .onSuccess { remote ->
                     _playlist.value = remote
+                    _loadState.value = LoadState.READY
                     loadBlendInfo(remote)
                     loadMembers(remote)
                     val currentUserIdVal = authRepository.getCurrentUserId()
                     if (remote.ownerId == currentUserIdVal || remote.isSharedWithMe ||
                         remote.source == com.watermelon.domain.model.PlaylistSource.PHONE
                     ) {
+                        var listed = false
                         playlistRepository.getUserPlaylists()
                             .map { playlists -> playlists.find { it.id == id } }
                             .collect { local ->
                                 if (local != null) {
+                                    listed = true
                                     _playlist.value = local
+                                    _loadState.value = LoadState.READY
+                                } else if (listed) {
+                                    // Was in the library and isn't any more: deleted here or elsewhere.
+                                    _playlist.value = null
+                                    _loadState.value = LoadState.GONE
                                 }
                             }
                     }
                 }
                 .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) return@onFailure
                     _playlist.value = null
+                    _loadState.value = LoadState.FAILED
                 }
         }
     }

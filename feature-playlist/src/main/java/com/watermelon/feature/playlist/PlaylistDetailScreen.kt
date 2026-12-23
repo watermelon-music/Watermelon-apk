@@ -89,6 +89,7 @@ fun PlaylistDetailScreen(
     val showCollabButton = playlist != null && (canBeCollaborative || playlist?.isSharedWithMe == true)
     var showCollab by remember { mutableStateOf(false) }
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val loadState by viewModel.loadState.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
     val downloadMessage by viewModel.downloadMessage.collectAsStateWithLifecycle()
     val blendInfo by viewModel.blendInfo.collectAsStateWithLifecycle()
@@ -101,7 +102,7 @@ fun PlaylistDetailScreen(
         }
     }
     // Only show the batch that belongs to this playlist.
-    val batch = downloadProgress?.takeIf { it.playlistName == playlist?.name }
+    val batch = downloadProgress[playlistId]
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -291,17 +292,28 @@ fun PlaylistDetailScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                             )
                             Spacer(modifier = Modifier.height(16.dp))
+                            if (loadState == PlaylistDetailViewModel.LoadState.LOADING) {
+                                androidx.compose.material3.CircularProgressIndicator(color = WatermelonRed)
+                                return@Column
+                            }
                             Text(
-                                text = "No songs yet",
+                                text = when (loadState) {
+                                    PlaylistDetailViewModel.LoadState.FAILED -> "Couldn't load this playlist"
+                                    PlaylistDetailViewModel.LoadState.GONE -> "This playlist was deleted"
+                                    else -> "No songs yet"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(
+                            if (loadState == PlaylistDetailViewModel.LoadState.READY) Text(
                                 text = "Add songs from Search or Home",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                             )
+                            if (loadState == PlaylistDetailViewModel.LoadState.FAILED) TextButton(onClick = { viewModel.loadPlaylist(playlistId) }) {
+                                Text("Try again", color = WatermelonRed)
+                            }
                         }
                     }
                 }

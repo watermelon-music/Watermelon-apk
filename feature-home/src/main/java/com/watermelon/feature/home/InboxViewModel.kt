@@ -37,12 +37,9 @@ data class InboxState(
 class InboxViewModel @Inject constructor(
     private val inbox: AppInbox,
     private val requests: FriendRequestRepository,
-    private val blendRepository: BlendRepository,
-    private val playlistRepository: PlaylistRepository,
+    private val responder: com.watermelon.data.inbox.FriendRequestResponder,
     catalog: MusicCatalogRepository
 ) : ViewModel() {
-
-    private val busy = MutableStateFlow<Set<String>>(emptySet())
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -53,7 +50,7 @@ class InboxViewModel @Inject constructor(
 
     private val hidden = combine(inbox.hiddenUpdate, inbox.hiddenRequests, inbox.dismissedMessages) { u, r, m -> Hidden(u, r, m) }
 
-    private val busyAndNotices = combine(busy, requests.notices) { b, n -> b to n }
+    private val busyAndNotices = combine(responder.busyIds, requests.notices) { b, n -> b to n }
 
     val state: StateFlow<InboxState> = combine(
         inbox.update, requests.incoming, broadcasts, hidden, busyAndNotices
@@ -100,26 +97,7 @@ class InboxViewModel @Inject constructor(
     }
 
     fun respond(request: FriendRequest, accept: Boolean) {
-        if (request.id in busy.value) return
-        viewModelScope.launch {
-            busy.update { it + request.id }
-            requests.respond(request, accept)
-                .onSuccess {
-                    _message.value = when {
-                        !accept -> "Request declined"
-                        request.kind == FriendRequest.Kind.COLLAB -> {
-                            playlistRepository.refresh()
-                            "You joined \"${request.playlistName ?: "the playlist"}\". Find it in your Library."
-                        }
-                        else -> blendRepository.create(request.otherUserId).fold(
-                            onSuccess = { "Blend with ${request.otherName} is ready: Library → Blend" },
-                            onFailure = { it.message ?: "Accepted, but the Blend couldn't be made. Try again from Library → Blend." }
-                        )
-                    }
-                }
-                .onFailure { _message.value = it.message ?: "Couldn't answer. Try again." }
-            busy.update { it - request.id }
-        }
+        viewModelScope.launch { responder.respond(request, accept)?.let { _message.value = it } }
     }
 
     fun clearMessage() { _message.value = null }

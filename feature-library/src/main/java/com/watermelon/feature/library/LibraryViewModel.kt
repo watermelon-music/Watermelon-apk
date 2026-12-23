@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -28,7 +30,8 @@ class LibraryViewModel @Inject constructor(
     userActionsRepository: UserActionsRepository,
     private val authRepository: AuthRepository,
     private val blendRepository: com.watermelon.domain.repository.BlendRepository,
-    private val friendRequests: com.watermelon.domain.repository.FriendRequestRepository
+    private val friendRequests: com.watermelon.domain.repository.FriendRequestRepository,
+    private val responder: com.watermelon.data.inbox.FriendRequestResponder
 ) : ViewModel() {
 
     /** Blend requests to you and from you (shown on the Blend tab). */
@@ -38,21 +41,7 @@ class LibraryViewModel @Inject constructor(
     fun refreshRequests() { viewModelScope.launch { friendRequests.refresh() } }
 
     fun respondToBlend(request: com.watermelon.domain.model.FriendRequest, accept: Boolean) {
-        viewModelScope.launch {
-            friendRequests.respond(request, accept)
-                .onSuccess {
-                    _createMessage.value = if (!accept) "Request declined"
-                    else if (request.kind == com.watermelon.domain.model.FriendRequest.Kind.COLLAB) {
-                        playlistRepository.refresh()
-                        "You joined \"${request.playlistName ?: "the playlist"}\""
-                    } else
-                        blendRepository.create(request.otherUserId).fold(
-                            onSuccess = { "Blend with ${request.otherName} is ready" },
-                            onFailure = { it.message ?: "Couldn't create the Blend" }
-                        )
-                }
-                .onFailure { _createMessage.value = it.message ?: "Couldn't answer. Try again." }
-        }
+        viewModelScope.launch { responder.respond(request, accept)?.let { _createMessage.value = it } }
     }
 
     fun cancelRequest(request: com.watermelon.domain.model.FriendRequest) {
@@ -63,16 +52,14 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    private val _isLoading = MutableStateFlow(true)
-    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+    /** True until the playlists are really known (not a guess based on time). */
+    val isLoading: StateFlow<Boolean> = playlistRepository.playlistsReady
+        .map { !it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, !playlistRepository.playlistsReady.value)
 
     val playlists: StateFlow<List<Playlist>> = playlistRepository.getUserPlaylists() as StateFlow<List<Playlist>>
 
     init {
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(800)
-            _isLoading.value = false
-        }
         syncBlends()
     }
 
@@ -121,8 +108,11 @@ class LibraryViewModel @Inject constructor(
         .map { it < PlaylistSource.CREATED_LIMIT }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    /** Counted now: [canCreatePlaylist] only updates while a screen watches it. */
+    private fun atLimit() = playlists.value.count { it.source.countsTowardLimit && !it.isSharedWithMe } >= PlaylistSource.CREATED_LIMIT
+
     suspend fun createPlaylist(name: String, description: String?): Result<Playlist> {
-        if (!canCreatePlaylist.value) {
+        if (atLimit()) {
             return Result.failure(IllegalStateException("You can create up to ${PlaylistSource.CREATED_LIMIT} playlists. Imports are unlimited."))
         }
         return playlistRepository.createPlaylist(name, description, coverUrl = null).also {
@@ -131,8 +121,17 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    private val _createMessage = MutableStateFlow<String?>(null)
-    val createMessage: StateFlow<String?> = _createMessage.asStateFlow()
+    /** Messages wait their turn: two actions finishing together both get shown. */
+    private inner class Messages {
+        private val waiting = MutableStateFlow<List<String>>(emptyList())
+        val shown: StateFlow<String?> = waiting.map { it.firstOrNull() }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        var value: String?
+            get() = shown.value
+            set(message) = waiting.update { if (message == null) it.drop(1) else if (message in it) it else it + message }
+    }
+
+    private val _createMessage = Messages()
+    val createMessage: StateFlow<String?> = _createMessage.shown
 
     fun clearCreateMessage() {
         _createMessage.value = null
@@ -167,10 +166,10 @@ class LibraryViewModel @Inject constructor(
     fun addSharedPlaylist(text: String, onReady: (Playlist) -> Unit) {
         // An invite to a collaborative playlist: join it instead of copying it.
         PlaylistLinks.collabInvite(text)?.let { (id, _) ->
-            playlists.value.firstOrNull { it.id == id }?.let { onReady(it); return }
             if (_isAddingShared.value) return
             viewModelScope.launch {
                 _isAddingShared.value = true
+                ownPlaylist(id)?.let { _isAddingShared.value = false; onReady(it); return@launch }
                 playlistRepository.joinCollaborative(text)
                     .onSuccess { playlist ->
                         _createMessage.value = "You joined \"${playlist.name}\" · you can add and remove songs"
@@ -185,10 +184,10 @@ class LibraryViewModel @Inject constructor(
             _createMessage.value = "That QR code isn't a Watermelon playlist"
             return
         }
-        playlists.value.firstOrNull { it.id == id }?.let { onReady(it); return }
         if (_isAddingShared.value) return
         viewModelScope.launch {
             _isAddingShared.value = true
+            ownPlaylist(id)?.let { _isAddingShared.value = false; onReady(it); return@launch }
             playlistRepository.copySharedPlaylist(id, code)
                 .onSuccess { playlist ->
                     _createMessage.value = "Added \"${playlist.name}\" (${playlist.songs.size} songs)"
@@ -197,6 +196,12 @@ class LibraryViewModel @Inject constructor(
                 .onFailure { e -> _createMessage.value = e.message ?: "Couldn't add that playlist" }
             _isAddingShared.value = false
         }
+    }
+
+    /** The user's own playlist [id]. Waits for the list first: right after a cold start it is still empty. */
+    private suspend fun ownPlaylist(id: String): Playlist? {
+        kotlinx.coroutines.withTimeoutOrNull(15_000) { playlistRepository.playlistsReady.first { it } }
+        return playlists.value.firstOrNull { it.id == id }
     }
 
     // ── Blend ──────────────────────────────────────────────────────────────
@@ -230,7 +235,7 @@ class LibraryViewModel @Inject constructor(
                 _createMessage.value = "Type your friend's username or paste their Blend link"
                 onFailed(); return
             }
-            !canCreatePlaylist.value -> {
+            atLimit() -> {
                 _createMessage.value = "You can create up to ${PlaylistSource.CREATED_LIMIT} playlists (Blends count). Delete one to make room."
                 onFailed(); return
             }
@@ -283,7 +288,10 @@ class LibraryViewModel @Inject constructor(
             _createMessage.value = "Paste a YouTube, YouTube Music, Spotify or JioSaavn playlist link"
             return
         }
-        if (_isImporting.value) return
+        if (_isImporting.value) {
+            _createMessage.value = "Another import is still running. Import this link when it's done."
+            return
+        }
         viewModelScope.launch {
             _isImporting.value = true
             playlistRepository.importFromLink(link)
@@ -330,7 +338,8 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             val isBlend = playlists.value.firstOrNull { it.id == playlistId }?.source == PlaylistSource.BLEND
             // Deleting a Blend removes it for the friend too.
-            if (isBlend) blendRepository.delete(playlistId) else playlistRepository.deletePlaylist(playlistId)
+            val result = if (isBlend) blendRepository.delete(playlistId) else playlistRepository.deletePlaylist(playlistId)
+            result.onFailure { _createMessage.value = if (isBlend) it.message ?: "Couldn't delete the Blend" else "Couldn't delete the playlist. Try again." }
         }
     }
 

@@ -70,6 +70,11 @@ class HomeViewModel @Inject constructor(
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("watermelon_home_state", Context.MODE_PRIVATE)
 
+    /** The rows being loaded; a refresh replaces them instead of adding a second set. */
+    private val homeJobs = mutableListOf<kotlinx.coroutines.Job>()
+    private var broadcastsJob: kotlinx.coroutines.Job? = null
+    private var languageJob: kotlinx.coroutines.Job? = null
+
     init {
         warmUpBackend()
         observeRecentlyPlayed()
@@ -176,7 +181,8 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun loadBroadcasts() {
-        musicCatalogRepository.getActiveBroadcasts()
+        broadcastsJob?.cancel()
+        broadcastsJob = musicCatalogRepository.getActiveBroadcasts()
             .catch { emit(emptyList()) }
             .onEach { broadcasts ->
                 _uiState.update { it.copy(broadcasts = broadcasts) }
@@ -197,23 +203,23 @@ class HomeViewModel @Inject constructor(
                     set(Calendar.MINUTE, 30)
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
-                    if (before(now)) add(Calendar.DAY_OF_YEAR, 1)
+                    if (!after(now)) add(Calendar.DAY_OF_YEAR, 1)
                 }
                 val delayMs = next.timeInMillis - now.timeInMillis
                 delay(delayMs)
                 // Full daily refresh
                 loadHomeData()
                 loadBroadcasts()
-                // Wait 24 h before next iteration
-                delay(24 * 60 * 60 * 1000L)
             }
         }
     }
 
     private fun loadHomeData() {
+        homeJobs.forEach { it.cancel() }
+        homeJobs.clear()
         _uiState.update { it.copy(isLoading = true) }
 
-        musicCatalogRepository.getTrendingMusic()
+        homeJobs += musicCatalogRepository.getTrendingMusic()
             .catch { emit(emptyList()) }
             .onEach { songs ->
                 _uiState.update { it.copy(trendingMusic = songs, isLoading = false) }
@@ -234,14 +240,12 @@ class HomeViewModel @Inject constructor(
         observeLanguage()
 
         for ((genre, updateState) in genres) {
-            musicCatalogRepository.getSongsByGenre(genre)
+            homeJobs += musicCatalogRepository.getSongsByGenre(genre)
                 .catch { emit(emptyList()) }
                 .onEach { songs -> updateState(songs) }
                 .launchIn(viewModelScope)
         }
     }
-
-    private var languageJob: kotlinx.coroutines.Job? = null
 
     /** Orders rows by the language from Settings (English first by default) and loads its own row. */
     private fun observeLanguage() {

@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface PlaylistRepository {
     fun getUserPlaylists(): Flow<List<Playlist>>
+    /** False until the list was loaded once (or couldn't be): an empty list isn't an answer yet. */
+    val playlistsReady: kotlinx.coroutines.flow.StateFlow<Boolean>
     suspend fun refresh(): Result<Unit>
     suspend fun createPlaylist(
         name: String,

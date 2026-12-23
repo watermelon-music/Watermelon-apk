@@ -48,6 +48,15 @@ import timber.log.Timber
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
@@ -72,22 +81,90 @@ class DownloadRepositoryImpl @Inject constructor(
 ) : DownloadRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Guards everything down to [batches]: they only make sense together. */
     private val queueMutex = Mutex()
     private val queue = ArrayDeque<Song>()
+    /** The song downloading now (already taken off [queue]). */
+    private var running: Pair<Song, Job>? = null
+    /** Non-null exactly while something works through [queue]; cleared under the lock. */
     private var worker: Job? = null
-    private var currentJob: Job? = null
     /** Songs whose last attempt failed, kept so "Retry failed" can queue them again. */
     private val failedSongs = LinkedHashMap<String, Song>()
+    /** Failed only because of the connection: tried again when the app next starts. */
+    private val failedOffline = HashSet<String>()
+    /** Songs asked for on their own, so cancelling a playlist doesn't drop them. */
+    private val singles = HashSet<String>()
+
+    /** A playlist being downloaded. A song can be in several, however it got into the queue. */
+    @Serializable
+    private data class Batch(
+        val playlistId: String,
+        val name: String,
+        val total: Int,
+        val already: Int,
+        val waiting: Set<String>,
+        val done: Int = 0,
+        val failed: Set<String> = emptySet(),
+        val cancelled: Boolean = false
+    )
+
+    /** What survives the app being closed. */
+    @Serializable
+    private data class SavedQueue(val songs: List<Song>, val singles: Set<String>, val batches: List<Batch>)
+
+    private data class Current(val songId: String, val title: String, val progress: Float?)
+
+    private val batches = MutableStateFlow<Map<String, Batch>>(emptyMap())
+    private val current = MutableStateFlow<Current?>(null)
 
     private val _downloadStates = MutableStateFlow<Map<String, SongDownloadState>>(emptyMap())
     override val downloadStates: StateFlow<Map<String, SongDownloadState>> = _downloadStates.asStateFlow()
 
-    private val _playlistProgress = MutableStateFlow<PlaylistDownloadProgress?>(null)
-    override val playlistProgress: StateFlow<PlaylistDownloadProgress?> = _playlistProgress.asStateFlow()
-    /** Song ids belonging to the running playlist batch. */
-    private var batchIds: Set<String> = emptySet()
-    /** Set when the worker processed a batch song, so the summary is shown once per batch. */
-    @Volatile private var batchTouched = false
+    override val playlistProgress: StateFlow<Map<String, PlaylistDownloadProgress>> =
+        combine(batches, current) { all, now -> all.mapValues { (_, b) -> b.progress(now) } }
+            .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    private fun Batch.progress(now: Current?): PlaylistDownloadProgress {
+        val mine = now?.takeIf { it.songId in waiting }
+        return PlaylistDownloadProgress(name, total, already, done, failed.size, mine?.title, mine?.progress, cancelled)
+    }
+
+    private val queueFile = File(context.filesDir, "download_queue.json")
+    private val json = Json { ignoreUnknownKeys = true }
+
+    init {
+        scope.launch { restoreQueue() }
+    }
+
+    /** Carries on with what was still waiting when the app was closed. */
+    private suspend fun restoreQueue() = queueMutex.withLock {
+        if (!queueFile.exists()) return@withLock
+        val saved = runCatching { json.decodeFromString<SavedQueue>(queueFile.readText()) }
+            .onFailure { Timber.w(it, "Saved download queue unreadable"); queueFile.delete() }
+            .getOrNull() ?: return@withLock
+        val known = queue.map { it.id }.toSet()
+        val songs = saved.songs.filter { it.id !in known && !isDownloaded(it.id) }
+        songs.forEach { queue.addLast(it); setState(it.id, SongDownloadState.Queued) }
+        singles += saved.singles
+        val waitingIds = queue.map { it.id }.toSet()
+        val restored = saved.batches.map { b ->
+            val waiting = b.waiting intersect waitingIds
+            b.copy(waiting = waiting, done = b.done + (b.waiting.size - waiting.size))
+        }.filter { it.waiting.isNotEmpty() }.associateBy { it.playlistId }
+        batches.update { restored + it }
+        if (songs.isNotEmpty()) Timber.i("Resuming ${songs.size} downloads")
+        startWorkerLocked()
+    }
+
+    private fun saveQueueLocked() {
+        val songs = listOfNotNull(running?.first) + queue + failedSongs.values.filter { it.id in failedOffline }
+        runCatching {
+            if (songs.isEmpty()) queueFile.delete()
+            else queueFile.writeText(json.encodeToString(SavedQueue(songs, singles, batches.value.values.filter { it.waiting.isNotEmpty() || it.failed.isNotEmpty() }
+                .map { b -> b.copy(waiting = b.waiting + (b.failed intersect failedOffline), failed = b.failed - failedOffline) })))
+        }.onFailure { Timber.w(it, "Saving the download queue failed") }
+    }
 
     override fun getDownloads(): Flow<List<DownloadedSong>> =
         downloadDao.getAll().map { list -> list.map { it.toDomain() } }
@@ -97,98 +174,125 @@ class DownloadRepositoryImpl @Inject constructor(
         return if (isDownloaded(songId)) SongDownloadState.Completed else SongDownloadState.NotDownloaded
     }
 
-    override suspend fun enqueue(songs: List<Song>, playlistName: String?): EnqueueResult {
-        var queued = 0
-        var already = 0
+    override suspend fun enqueue(songs: List<Song>, playlistId: String?, playlistName: String?): EnqueueResult = withContext(Dispatchers.IO) {
         val unique = songs.distinctBy { it.id }
         unique.forEach { activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.DOWNLOAD, it.artistName) }
         queueMutex.withLock {
-            for (song in unique) {
-                val state = _downloadStates.value[song.id]
-                when {
-                    isDownloaded(song.id) -> already++
-                    state is SongDownloadState.Queued || state is SongDownloadState.Downloading -> Unit
-                    else -> {
-                        queue.addLast(song)
-                        failedSongs.remove(song.id)
-                        setState(song.id, SongDownloadState.Queued)
-                        queued++
-                    }
-                }
+            val missing = unique.filterNot { isDownloaded(it.id) }
+            val already = unique.size - missing.size
+            val inQueue = queue.map { it.id }.toSet() + listOfNotNull(running?.first?.id)
+            missing.filter { it.id !in inQueue }.forEach { addLocked(it) }
+            if (playlistId == null) {
+                singles += missing.map { it.id }
+            } else {
+                val batch = Batch(playlistId, playlistName.orEmpty(), unique.size, already, missing.map { it.id }.toSet())
+                batches.update { it + (playlistId to batch) }
+                if (missing.isEmpty()) notifyBatchFinished(batch)
             }
-            if (playlistName != null) {
-                batchIds = unique.map { it.id }.toSet()
-                _playlistProgress.value = PlaylistDownloadProgress(
-                    playlistName = playlistName,
-                    total = unique.size,
-                    alreadyDownloaded = already,
-                    completed = 0,
-                    failed = 0,
-                    currentTitle = null,
-                    currentProgress = null
-                )
-            }
+            saveQueueLocked()
             startWorkerLocked()
+            EnqueueResult(queued = missing.size, alreadyDownloaded = already)
         }
-        if (playlistName != null && queued == 0) notifyBatchFinished()
-        return EnqueueResult(queued = queued, alreadyDownloaded = already)
     }
 
-    override fun cancelAll() {
+    private fun addLocked(song: Song) {
+        queue.addLast(song)
+        failedSongs.remove(song.id)
+        failedOffline.remove(song.id)
+        setState(song.id, SongDownloadState.Queued)
+    }
+
+    override fun cancelPlaylist(playlistId: String) {
         scope.launch {
             queueMutex.withLock {
-                queue.forEach { clearState(it.id) }
-                queue.clear()
-                currentJob?.cancel()
-                _playlistProgress.update { it?.copy(cancelled = true, currentTitle = null, currentProgress = null) }
+                val batch = batches.value[playlistId] ?: return@withLock
+                val stillWanted = singles + batches.value.values.filter { it.playlistId != playlistId && !it.cancelled }.flatMap { it.waiting }
+                dropLocked(batch.waiting - stillWanted)
+                batches.update { it + (playlistId to batch.copy(cancelled = true, waiting = emptySet())) }
+                saveQueueLocked()
             }
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
         }
     }
 
-    override suspend fun retryFailed(): EnqueueResult {
-        val songs = queueMutex.withLock { failedSongs.values.toList() }
-        val name = _playlistProgress.value?.playlistName
-        if (name != null && songs.any { it.id in batchIds }) {
-            // Continue the same batch: failed songs move back to "remaining".
-            _playlistProgress.update { it?.copy(failed = 0, cancelled = false) }
-            var queued = 0
-            queueMutex.withLock {
-                songs.forEach { song ->
-                    queue.addLast(song)
-                    failedSongs.remove(song.id)
-                    setState(song.id, SongDownloadState.Queued)
-                    queued++
-                }
-                startWorkerLocked()
+    /** Takes [ids] out of the queue and stops the one in progress. */
+    private fun dropLocked(ids: Set<String>): Job? {
+        queue.removeAll { it.id in ids }
+        val job = running?.takeIf { it.first.id in ids }?.second
+        job?.cancel()
+        ids.forEach { singles.remove(it); clearState(it) }
+        return job
+    }
+
+    override suspend fun retryFailed(): EnqueueResult = queueMutex.withLock {
+        val songs = failedSongs.values.toList()
+        val ids = songs.map { it.id }.toSet()
+        songs.forEach { addLocked(it) }
+        // Failed songs move back to "waiting" in every playlist they belong to.
+        batches.update { all ->
+            all.mapValues { (_, b) ->
+                val again = b.failed intersect ids
+                if (again.isEmpty()) b else b.copy(waiting = b.waiting + again, failed = b.failed - again, cancelled = false)
             }
-            return EnqueueResult(queued, 0)
         }
-        return enqueue(songs)
+        saveQueueLocked()
+        startWorkerLocked()
+        EnqueueResult(songs.size, 0)
     }
 
     private fun startWorkerLocked() {
-        if (worker?.isActive == true) return
+        if (worker != null || queue.isEmpty()) return
         worker = scope.launch {
             while (true) {
-                val song = queueMutex.withLock { queue.removeFirstOrNull() } ?: break
-                val job = scope.launch { downloadOne(song) }
-                queueMutex.withLock { currentJob = job }
+                val job = queueMutex.withLock {
+                    val song = queue.removeFirstOrNull()
+                    if (song == null) {
+                        // Under the lock: a song added from now on starts a new worker.
+                        worker = null
+                        null
+                    } else {
+                        // Started below, so cancelling can always find it here first.
+                        scope.launch(start = CoroutineStart.LAZY) { downloadOne(song) }.also { running = song to it }
+                    }
+                } ?: break
                 job.join()
+                queueMutex.withLock {
+                    running = null
+                    current.value = null
+                    saveQueueLocked()
+                }
             }
-            queueMutex.withLock { currentJob = null }
-            if (batchTouched) {
-                batchTouched = false
-                if (_playlistProgress.value?.cancelled == false) notifyBatchFinished()
+        }
+    }
+
+    /** [songId] is finished: counts it in every playlist waiting for it and announces completed ones. */
+    private suspend fun settle(song: Song, ok: Boolean) {
+        val finished = queueMutex.withLock {
+            singles.remove(song.id)
+            val before = batches.value
+            batches.update { all ->
+                all.mapValues { (_, b) ->
+                    when {
+                        song.id !in b.waiting && song.id !in b.failed -> b
+                        ok -> b.copy(waiting = b.waiting - song.id, failed = b.failed - song.id, done = b.done + 1)
+                        else -> b.copy(waiting = b.waiting - song.id, failed = b.failed + song.id)
+                    }
+                }
             }
+            val touched = batches.value.values.filter { it != before[it.playlistId] && !it.cancelled }
+            if (touched.isEmpty()) null else touched.filter { it.waiting.isEmpty() }
+        }
+        when {
+            // Not part of a playlist: its own notification.
+            finished == null && ok -> notifyDone("Downloaded", song.title)
+            finished == null -> NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+            else -> finished.forEach { notifyBatchFinished(it) }
         }
     }
 
     private suspend fun downloadOne(song: Song) {
-        val inBatch = song.id in batchIds
-        if (inBatch) batchTouched = true
         setState(song.id, SongDownloadState.Downloading(null))
-        if (inBatch) _playlistProgress.update { it?.copy(currentTitle = song.title, currentProgress = null) }
+        current.value = Current(song.id, song.title, null)
         var lastNotified = -1
         try {
             val sourceUrl = song.audioUrl?.takeIf { it.isNotBlank() } ?: "https://www.youtube.com/watch?v=${song.id}"
@@ -197,11 +301,11 @@ class DownloadRepositoryImpl @Inject constructor(
             val part = File(dir, "${song.id}.part")
             val onProgress: (Float?) -> Unit = { progress ->
                 setState(song.id, SongDownloadState.Downloading(progress))
-                if (inBatch) _playlistProgress.update { it?.copy(currentProgress = progress) }
+                current.value = Current(song.id, song.title, progress)
                 val pct = ((progress ?: 0f) * 100).toInt()
                 if (pct >= lastNotified + 5) {
                     lastNotified = pct
-                    notifyProgress(song.title, progress)
+                    notifyProgress(song, progress)
                 }
             }
             try {
@@ -213,6 +317,7 @@ class DownloadRepositoryImpl @Inject constructor(
                 directUrl = urlExtractor.extractAudioUrl(sourceUrl).getOrThrow()
                 fetchToFile(directUrl, song.id, part, onProgress)
             }
+            currentCoroutineContext().ensureActive()
             val dest = File(dir, "${song.id}.${extensionFor(directUrl)}")
             dest.delete()
             if (!part.renameTo(dest)) {
@@ -221,23 +326,26 @@ class DownloadRepositoryImpl @Inject constructor(
             }
             record(song, dest)
             setState(song.id, SongDownloadState.Completed)
-            if (inBatch) _playlistProgress.update { it?.copy(completed = it.completed + 1, currentTitle = null, currentProgress = null) }
+            settle(song, ok = true)
             Timber.i("Downloaded ${song.id} (${dest.length()} bytes)")
         } catch (e: CancellationException) {
             File(context.filesDir, "downloads/${song.id}.part").delete()
             clearState(song.id)
             throw e
         } catch (e: Exception) {
+            // A cancelled link lookup can surface as an ordinary error.
+            if (!currentCoroutineContext().isActive) {
+                clearState(song.id)
+                return
+            }
             Timber.w(e, "Download failed for ${song.id}")
             File(context.filesDir, "downloads/${song.id}.part").delete()
-            queueMutex.withLock { failedSongs[song.id] = song }
+            queueMutex.withLock {
+                failedSongs[song.id] = song
+                if (e is IOException && e !is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) failedOffline += song.id
+            }
             setState(song.id, SongDownloadState.Failed(e.message ?: "Download failed"))
-            if (inBatch) _playlistProgress.update { it?.copy(failed = it.failed + 1, currentTitle = null, currentProgress = null) }
-        }
-        // Single-song downloads clear their notification when done; batches show a summary.
-        if (!inBatch) {
-            val state = _downloadStates.value[song.id]
-            if (state is SongDownloadState.Completed) notifyDone("Downloaded", song.title) else NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+            settle(song, ok = false)
         }
     }
 
@@ -301,6 +409,18 @@ class DownloadRepositoryImpl @Inject constructor(
     private fun clearState(songId: String) = _downloadStates.update { it - songId }
 
     override suspend fun deleteDownload(songId: String): Result<Unit> = runCatching {
+        // Still waiting or downloading: stop that first, or the file would come back.
+        val job = queueMutex.withLock {
+            dropLocked(setOf(songId)).also {
+                failedSongs.remove(songId)
+                failedOffline.remove(songId)
+                batches.update { all ->
+                    all.mapValues { (_, b) -> if (songId in b.waiting) b.copy(waiting = b.waiting - songId, total = b.total - 1) else b }
+                }
+                saveQueueLocked()
+            }
+        }
+        job?.join()
         librarySync.get().soon()
         val entity = downloadDao.getById(songId)
         if (entity != null) {
@@ -366,14 +486,14 @@ class DownloadRepositoryImpl @Inject constructor(
     }
 
     @android.annotation.SuppressLint("MissingPermission")
-    private fun notifyProgress(title: String, progress: Float?) {
+    private fun notifyProgress(song: Song, progress: Float?) {
         if (!canNotify()) return
         ensureChannel()
-        val batch = _playlistProgress.value?.takeIf { !it.isFinished }
-        val text = batch?.let { "${it.completed + it.alreadyDownloaded + 1} of ${it.total} · $title" } ?: title
+        val batch = batches.value.values.firstOrNull { song.id in it.waiting }
+        val text = batch?.let { "${it.done + it.already + 1} of ${it.total} · ${song.title}" } ?: song.title
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(batch?.let { "Downloading ${it.playlistName}" } ?: "Downloading")
+            .setContentTitle(batch?.let { "Downloading ${it.name}" } ?: "Downloading")
             .setContentText(text)
             .setProgress(100, ((progress ?: 0f) * 100).toInt(), progress == null)
             .setOngoing(true)
@@ -397,14 +517,13 @@ class DownloadRepositoryImpl @Inject constructor(
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
     }
 
-    private fun notifyBatchFinished() {
-        val p = _playlistProgress.value ?: return
+    private fun notifyBatchFinished(b: Batch) {
         val parts = buildList {
-            if (p.completed > 0) add("${p.completed} downloaded")
-            if (p.alreadyDownloaded > 0) add("${p.alreadyDownloaded} already saved")
-            if (p.failed > 0) add("${p.failed} failed")
+            if (b.done > 0) add("${b.done} downloaded")
+            if (b.already > 0) add("${b.already} already saved")
+            if (b.failed.isNotEmpty()) add("${b.failed.size} failed")
         }
-        notifyDone("${p.playlistName} downloaded", parts.joinToString(" · ").ifEmpty { "Nothing to download" })
+        notifyDone(if (b.failed.isEmpty()) "${b.name} downloaded" else "${b.name}: some songs failed", parts.joinToString(" · ").ifEmpty { "Nothing to download" })
     }
 
     private fun extensionFor(url: String): String {

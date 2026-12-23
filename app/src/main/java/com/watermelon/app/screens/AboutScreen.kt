@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
 import com.watermelon.app.BuildConfig
 import com.watermelon.core.designsystem.theme.WatermelonRed
 
@@ -159,15 +158,15 @@ fun AboutScreenContent(paddingValues: PaddingValues) {
         ) {
             Column(Modifier.padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SubcomposeAsyncImage(
-                        model = "$DEVELOPER_GITHUB.png?size=160",
+                    // Bundled photo: shows offline and never depends on GitHub.
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(com.watermelon.app.R.drawable.developer_photo),
                         contentDescription = DEVELOPER_NAME,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         modifier = Modifier
                             .size(64.dp)
                             .clip(CircleShape)
-                            .border(2.dp, WatermelonRed, CircleShape),
-                        error = { DeveloperInitial() },
-                        loading = { DeveloperInitial() }
+                            .border(2.dp, WatermelonRed, CircleShape)
                     )
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
@@ -270,16 +269,6 @@ private fun SectionLabel(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 8.dp)
     )
-}
-
-@Composable
-private fun DeveloperInitial() {
-    Box(
-        modifier = Modifier.fillMaxSize().background(WatermelonRed),
-        contentAlignment = Alignment.Center
-    ) {
-        Text("S", color = Color.White, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
-    }
 }
 
 @Composable

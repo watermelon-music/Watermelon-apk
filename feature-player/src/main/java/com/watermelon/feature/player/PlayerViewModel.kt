@@ -95,8 +95,59 @@ class PlayerViewModel @Inject constructor(
     private val trackInsights: com.watermelon.domain.repository.TrackInsightsRepository,
     private val transitionTracker: TransitionTracker,
     private val commandDispatcher: PlaybackCommandDispatcher,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val sessionStore: com.watermelon.data.session.PlaybackSessionStore
 ) : ViewModel() {
+
+    /** Song restored from the saved session after the app was closed: loads on the first Play. */
+    private var restoredPausedAt: Long? = null
+
+    /** Saves queue + song + position so swiping the app away doesn't lose them. */
+    private fun saveSession() {
+        if (_uiState.value.isRadioStream || internalQueue.isEmpty() || currentIndex !in internalQueue.indices) return
+        val position = if (restoredPausedAt != null) restoredPausedAt!! else streamingRepository.currentPosition()
+        sessionStore.save(internalQueue.toList(), currentIndex, position, _uiState.value.playingFrom)
+    }
+
+    /** After the app was closed: show the last song paused where it stopped (doesn't auto-play). */
+    private fun restoreSavedSession() {
+        if (internalQueue.isNotEmpty()) return
+        val session = sessionStore.load() ?: return
+        val song = session.current ?: return
+        internalQueue.addAll(session.queue)
+        originalQueue = internalQueue.toList()
+        currentIndex = session.index
+        restoredPausedAt = session.positionMs
+        _queue.value = internalQueue.toList()
+        _uiState.update {
+            it.copy(
+                currentSongId = song.id,
+                currentTitle = song.title,
+                currentArtist = song.artistName,
+                artworkUrl = song.coverUrl.orEmpty(),
+                isRadioStream = false,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = session.positionMs,
+                durationMs = song.durationMs,
+                playingFrom = session.playingFrom,
+                hasNext = currentIndex < internalQueue.size - 1,
+                hasPrevious = currentIndex > 0
+            )
+        }
+        commandDispatcher.hasNext = currentIndex < internalQueue.size - 1
+        commandDispatcher.hasPrevious = currentIndex > 0
+    }
+
+    /** First Play after a restore: load the song and continue from the saved position. */
+    private fun startRestoredIfNeeded(): Boolean {
+        val at = restoredPausedAt ?: return false
+        restoredPausedAt = null
+        val song = internalQueue.getOrNull(currentIndex) ?: return false
+        if (at > 0) pendingContinue = song.id to at
+        playCurrent()
+        return true
+    }
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -145,6 +196,7 @@ class PlayerViewModel @Inject constructor(
 
     /** Remembers where the current song is, so Continue Listening can pick up from there. */
     private fun saveResumePosition() {
+        saveSession()
         val songId = _uiState.value.currentSongId
         if (songId.isBlank() || _uiState.value.isRadioStream) return
         val position = streamingRepository.currentPosition()
@@ -195,6 +247,8 @@ class PlayerViewModel @Inject constructor(
             if (isPlaying) {
                 consecutiveErrors = 0
                 onSongPlaying()
+                // Remember the new song straight away, not only after 10 s.
+                saveSession()
             }
             if (!isPlaying) saveResumePosition()
             // Keep updating even when paused so the slider stays in sync after a seek.
@@ -309,6 +363,7 @@ class PlayerViewModel @Inject constructor(
     init {
         streamingRepository.addListener(listener)
         restoreFromPlayer()
+        restoreSavedSession()
         viewModelScope.launch {
             var previous: Map<String, SongDownloadState> = emptyMap()
             downloadRepository.downloadStates.collect { states ->
@@ -564,6 +619,7 @@ class PlayerViewModel @Inject constructor(
 
     private fun playCurrent() {
         val song = internalQueue.getOrNull(currentIndex) ?: return
+        restoredPausedAt = null
         val recovery = pendingResume?.takeIf { it.first == song.id }
         val recoveryPositionMs = recovery?.second ?: 0L
         pendingResume = null
@@ -692,6 +748,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
+        if (startRestoredIfNeeded()) return
         if (streamingRepository.isPlaying()) {
             streamingRepository.pause()
         } else {
@@ -700,6 +757,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun resume() {
+        if (startRestoredIfNeeded()) return
         if (!streamingRepository.isPlaying()) {
             streamingRepository.resume()
         }
@@ -1044,6 +1102,8 @@ class PlayerViewModel @Inject constructor(
         _queue.value = emptyList()
         _sleepTimerRemainingSeconds.value = null
         _uiState.value = PlayerUiState()
+        restoredPausedAt = null
+        sessionStore.clear()
     }
 
     fun clearError() {

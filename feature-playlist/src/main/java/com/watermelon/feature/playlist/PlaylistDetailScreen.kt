@@ -294,25 +294,25 @@ fun PlaylistDetailScreen(
                             Spacer(modifier = Modifier.height(16.dp))
                             if (loadState == PlaylistDetailViewModel.LoadState.LOADING) {
                                 androidx.compose.material3.CircularProgressIndicator(color = WatermelonRed)
-                                return@Column
-                            }
-                            Text(
-                                text = when (loadState) {
-                                    PlaylistDetailViewModel.LoadState.FAILED -> "Couldn't load this playlist"
-                                    PlaylistDetailViewModel.LoadState.GONE -> "This playlist was deleted"
-                                    else -> "No songs yet"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            if (loadState == PlaylistDetailViewModel.LoadState.READY) Text(
-                                text = "Add songs from Search or Home",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                            if (loadState == PlaylistDetailViewModel.LoadState.FAILED) TextButton(onClick = { viewModel.loadPlaylist(playlistId) }) {
-                                Text("Try again", color = WatermelonRed)
+                            } else {
+                                Text(
+                                    text = when (loadState) {
+                                        PlaylistDetailViewModel.LoadState.FAILED -> "Couldn't load this playlist"
+                                        PlaylistDetailViewModel.LoadState.GONE -> "This playlist was deleted"
+                                        else -> "No songs yet"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                if (loadState == PlaylistDetailViewModel.LoadState.READY) Text(
+                                    text = "Add songs from Search or Home",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                                if (loadState == PlaylistDetailViewModel.LoadState.FAILED) TextButton(onClick = { viewModel.loadPlaylist(playlistId) }) {
+                                    Text("Try again", color = WatermelonRed)
+                                }
                             }
                         }
                     }

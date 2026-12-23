@@ -102,33 +102,32 @@ fun RadioScreen(
 
             if (state.searchQuery.isNotBlank()) {
                 SearchResults(state, onPlay = play, onToggleFavorite = viewModel::toggleFavorite)
-                return@Column
-            }
+            } else {
+                SectionChips(selected = state.section, onSelect = viewModel::selectSection)
 
-            SectionChips(selected = state.section, onSelect = viewModel::selectSection)
-
-            AnimatedContent(targetState = state.section, label = "radioSection") { section ->
-                when (section) {
-                    RadioSection.GLOBAL -> GlobalSection(state, viewModel, play, onOpenRecap, onOpenStats)
-                    RadioSection.COUNTRIES -> CountriesSection(state, viewModel, play)
-                    RadioSection.FAVORITES -> SavedList(
-                        stations = state.favoriteStations,
-                        favoriteKeys = state.favoriteKeys,
-                        emptyIcon = Icons.Filled.FavoriteBorder,
-                        emptyTitle = "No favorite stations yet",
-                        emptyMessage = "Tap the heart on any station to keep it here. Favorites sync to your account.",
-                        onPlay = play,
-                        onToggleFavorite = viewModel::toggleFavorite
-                    )
-                    RadioSection.RECENT -> SavedList(
-                        stations = state.recentStations,
-                        favoriteKeys = state.favoriteKeys,
-                        emptyIcon = Icons.Filled.History,
-                        emptyTitle = "Nothing played yet",
-                        emptyMessage = "Stations you listen to will show up here.",
-                        onPlay = play,
-                        onToggleFavorite = viewModel::toggleFavorite
-                    )
+                AnimatedContent(targetState = state.section, label = "radioSection") { section ->
+                    when (section) {
+                        RadioSection.GLOBAL -> GlobalSection(state, viewModel, play, onOpenRecap, onOpenStats)
+                        RadioSection.COUNTRIES -> CountriesSection(state, viewModel, play)
+                        RadioSection.FAVORITES -> SavedList(
+                            stations = state.favoriteStations,
+                            favoriteKeys = state.favoriteKeys,
+                            emptyIcon = Icons.Filled.FavoriteBorder,
+                            emptyTitle = "No favorite stations yet",
+                            emptyMessage = "Tap the heart on any station to keep it here. Favorites sync to your account.",
+                            onPlay = play,
+                            onToggleFavorite = viewModel::toggleFavorite
+                        )
+                        RadioSection.RECENT -> SavedList(
+                            stations = state.recentStations,
+                            favoriteKeys = state.favoriteKeys,
+                            emptyIcon = Icons.Filled.History,
+                            emptyTitle = "Nothing played yet",
+                            emptyMessage = "Stations you listen to will show up here.",
+                            onPlay = play,
+                            onToggleFavorite = viewModel::toggleFavorite
+                        )
+                    }
                 }
             }
         }

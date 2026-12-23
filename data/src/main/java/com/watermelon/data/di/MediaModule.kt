@@ -112,7 +112,8 @@ object MediaModule {
                 true
             )
             .setLoadControl(loadControl)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            // Exact: many songs only have a sync point every 10 seconds, so the nearest one is far off.
+            .setSeekParameters(SeekParameters.EXACT)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()

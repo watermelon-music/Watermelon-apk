@@ -51,6 +51,12 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: (() -> Unit)?, modifier: Modifier = Modifier) {
+    // Outside 1 Dec – 1 Jan the Recap is hidden; where stats are offered, a small stats card stays.
+    if (!RecapViewModel.isRecapSeason()) {
+        onOpenStats?.let { StatsOnlyCard(it, modifier) }
+        return
+    }
+    val newYear = RecapViewModel.isNewYearsDay()
     val t = rememberInfiniteTransition(label = "recapCard")
     val drift by t.animateFloat(0f, 1f, infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
     val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(16000, easing = LinearEasing)), label = "spin")
@@ -85,6 +91,7 @@ fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: (() -> Unit)?, modifier: Mod
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text("WATERMELON RECAP", color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    if (newYear) Text("Happy New Year! 🎉", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text("Your $year in music", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
                 }
             }
@@ -111,5 +118,25 @@ private fun Pill(icon: ImageVector, label: String, bg: Color, fg: Color, modifie
         Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(label, color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun StatsOnlyCard(onOpenStats: () -> Unit, modifier: Modifier) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surface)
+            .clickable(onClickLabel = "Open listening stats", onClick = onOpenStats).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFFFF4F6D), Color(0xFFB3123A)))),
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Default.BarChart, null, tint = Color.White) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Your listening", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text("Minutes, top songs and artists, your rhythm", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

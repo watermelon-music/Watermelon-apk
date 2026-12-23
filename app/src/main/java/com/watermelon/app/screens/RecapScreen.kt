@@ -419,7 +419,10 @@ private fun SummarySlide(year: Int, s: ListeningSummary, artistImage: String?, a
                 Spacer(Modifier.width(14.dp))
                 Column {
                     Text("My $year Recap", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
-                    Text("Watermelon", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (RecapViewModel.isNewYearsDay()) "Happy New Year ${year + 1}! 🎉" else "Watermelon",
+                        color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold
+                    )
                 }
             }
             Spacer(Modifier.height(18.dp))

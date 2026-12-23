@@ -202,7 +202,7 @@ private fun GlobalSection(
     onOpenStats: () -> Unit = {}
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = LocalMiniPlayerInset.current + WatermelonSpacing.lg)) {
-        item(key = "recap") {
+        if (RecapViewModel.isRecapSeason()) item(key = "recap") {
             RecapCard(onOpenRecap, onOpenStats, Modifier.padding(horizontal = WatermelonSpacing.md, vertical = WatermelonSpacing.sm))
         }
         item(key = "genres") {

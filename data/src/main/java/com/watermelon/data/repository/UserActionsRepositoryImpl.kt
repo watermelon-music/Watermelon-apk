@@ -26,6 +26,7 @@ import javax.inject.Singleton
 
 @Singleton
 class UserActionsRepositoryImpl @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
     private val userActionDao: UserActionDao,
     private val client: SupabaseClient,
     private val accountGuard: com.watermelon.data.session.AccountDataGuard,
@@ -46,6 +47,7 @@ class UserActionsRepositoryImpl @Inject constructor(
                     // Never upload another account's likes or history to this one.
                     accountGuard.ensureOwner(status.session.user?.id)
                     syncUnsynced()
+                    retryRemovals()
                     pullRemoteFavorites()
                     librarySync.get().sync()
                 }
@@ -59,7 +61,8 @@ class UserActionsRepositoryImpl @Inject constructor(
             val remote = fetchRemoteFavorites()
             if (remote.isEmpty()) return
             val localIds = userActionDao.getFavorites().first().map { it.songId }.toSet()
-            remote.filter { it.id !in localIds }.forEach { song ->
+            val removed = pendingRemovals()
+            remote.filter { it.id !in localIds && it.id !in removed }.forEach { song ->
                 userActionDao.insert(
                     UserActionEntity(
                         songId = song.id,
@@ -83,7 +86,8 @@ class UserActionsRepositoryImpl @Inject constructor(
 
     override suspend fun addToFavorites(song: Song): Result<Unit> = runCatching {
         activityLog.record(com.watermelon.data.listening.ActivityLog.Kind.LIKE, song.artistName)
-        librarySync.get().soon()
+        setPendingRemoval(song.id, pending = false)
+        librarySync.get().favoriteAdded(song.id)
         val insertedId = userActionDao.insert(
             UserActionEntity(
                 songId = song.id,
@@ -116,17 +120,39 @@ class UserActionsRepositoryImpl @Inject constructor(
     override suspend fun removeFromFavorites(songId: String): Result<Unit> = runCatching {
         userActionDao.removeFavorite(songId)
         librarySync.get().favoriteRemoved(songId)
-        val userId = getUserId()
-        if (userId != null) {
-            runCatching {
-                client.postgrest.from("favorites").delete {
-                    filter {
-                        eq("user_id", userId)
-                        eq("song_id", songId)
-                    }
+        // Remembered until the server confirms it, so a song unliked offline doesn't come back.
+        setPendingRemoval(songId, pending = true)
+        getUserId()?.let { deleteRemoteFavorite(it, songId) }
+        Unit
+    }
+
+    private suspend fun deleteRemoteFavorite(userId: String, songId: String) {
+        runCatching {
+            client.postgrest.from("favorites").delete {
+                filter {
+                    eq("user_id", userId)
+                    eq("song_id", songId)
                 }
-            }.onFailure { Timber.e(it, "Supabase removeFromFavorites failed") }
-        }
+            }
+        }.onSuccess { setPendingRemoval(songId, pending = false) }
+            .onFailure { Timber.e(it, "Supabase removeFromFavorites failed") }
+    }
+
+    private suspend fun retryRemovals() {
+        val userId = getUserId() ?: return
+        pendingRemovals().forEach { deleteRemoteFavorite(userId, it) }
+    }
+
+    /** Unlikes the server hasn't confirmed yet. Wiped with the account (AccountDataGuard). */
+    private val removalPrefs = context.getSharedPreferences("pending_unlikes", android.content.Context.MODE_PRIVATE)
+
+    private fun pendingRemovals(): Set<String> = removalPrefs.getStringSet("songs", emptySet()).orEmpty().toSet()
+
+    @Synchronized
+    private fun setPendingRemoval(songId: String, pending: Boolean) {
+        val now = pendingRemovals()
+        val next = if (pending) now + songId else now - songId
+        if (next != now) removalPrefs.edit().putStringSet("songs", next).apply()
     }
 
     override suspend fun recordRecentlyPlayed(song: Song, listenedDurationMs: Long): Result<Unit> = runCatching {
@@ -158,7 +184,7 @@ class UserActionsRepositoryImpl @Inject constructor(
             listeningLog.insert(
                 com.watermelon.data.local.entity.ListeningLogEntity(
                     songId = song.id, title = song.title, artist = song.artistName, coverUrl = song.coverUrl,
-                    listenedMs = listenedMs, playedAt = System.currentTimeMillis(), synced = false
+                    listenedMs = listenedMs, playedAt = com.watermelon.data.listening.RestoredPlays.realTime(now), synced = false
                 )
             )
         }.onFailure { Timber.w(it, "Local listening log insert failed") }.getOrNull()

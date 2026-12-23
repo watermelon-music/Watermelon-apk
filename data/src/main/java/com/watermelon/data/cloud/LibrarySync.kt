@@ -57,8 +57,19 @@ class LibrarySync @Inject constructor(
     fun favoriteRemoved(songId: String) = remember("removed_fav", songId)
     fun radioRemoved(stationUuid: String) = remember("removed_radio", stationUuid)
 
+    /** Liked (again): an unlike that hasn't been sent yet must not delete it in the cloud. */
+    fun favoriteAdded(songId: String) = forget("removed_fav", songId)
+    fun radioAdded(stationUuid: String) = forget("removed_radio", stationUuid)
+
+    @Synchronized
     private fun remember(key: String, id: String) {
         prefs.edit().putStringSet(key, prefs.getStringSet(key, emptySet()).orEmpty() + id).apply()
+        soon()
+    }
+
+    @Synchronized
+    private fun forget(key: String, id: String) {
+        prefs.edit().putStringSet(key, prefs.getStringSet(key, emptySet()).orEmpty() - id).apply()
         soon()
     }
 
@@ -104,7 +115,8 @@ class LibrarySync @Inject constructor(
                         })
                     }
                 })
-                // Name, username and photo, so friends can find this user on Cloudflare.
+                // Name, username and photo, so friends can find this user on Cloudflare. Fields the
+                // app doesn't know (profile couldn't be loaded) are null and left out, never guessed.
                 runCatching { authRepository.getCurrentUser().first() }.getOrNull()?.let { u ->
                     put("profile", buildJsonObject {
                         u.username?.let { put("username", it) }; u.displayName?.let { put("display_name", it) }

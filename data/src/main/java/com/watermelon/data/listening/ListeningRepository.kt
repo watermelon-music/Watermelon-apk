@@ -56,8 +56,13 @@ class ListeningRepository @Inject constructor(
         localPlays(since.atStartOfDay(zone).toInstant().toEpochMilli())
     }
 
-    private suspend fun localPlays(fromMs: Long): List<Play> =
-        ListeningStats.mergePieces(listeningLog.since(fromMs).map { Play(it.songId, it.title, it.artist, it.coverUrl, it.listenedMs, it.playedAt) })
+    /** [heardHere] = only plays heard on this phone, not the ones rebuilt from the cloud. */
+    private suspend fun localPlays(fromMs: Long, heardHere: Boolean = false): List<Play> =
+        ListeningStats.mergePieces(
+            listeningLog.since(fromMs)
+                .filter { !heardHere || !RestoredPlays.isRestored(it.playedAt) }
+                .map { Play(it.songId, it.title, it.artist, it.coverUrl, it.listenedMs, it.playedAt) }
+        )
 
     /**
      * Sends plays and activity since the last upload (one day of overlap, since the latest play
@@ -71,7 +76,8 @@ class ListeningRepository @Inject constructor(
                 val key = "cloud_uploaded_at_$uid"
                 val now = System.currentTimeMillis()
                 val since = (logPrefs.getLong(key, 0L) - DAY_MS).coerceAtLeast(now - 89 * DAY_MS)
-                val plays = localPlays(since)
+                // Rebuilt plays are already in the cloud: sending them back would count them twice.
+                val plays = localPlays(since, heardHere = true)
                 var sent = 0
                 plays.chunked(1500).forEach { chunk ->
                     cloud.post("/v1/listen/upload", buildJsonObject {
@@ -141,7 +147,8 @@ class ListeningRepository @Inject constructor(
                 cursor = page.next
                 if (out.size > 300_000) break
             }
-            out.chunked(500).forEach { listeningLog.insertAll(it) }
+            // One transaction: a half-finished restore would look complete next time.
+            listeningLog.insertAll(out)
             logPrefs.edit().putBoolean(key, true).apply()
             Timber.i("Cloud: restored ${out.size} plays")
         }.onFailure { if (it !is CloudSignedOutException) Timber.w(it, "Cloud restore failed; will retry") }
@@ -195,7 +202,7 @@ class ListeningRepository @Inject constructor(
                     com.watermelon.data.local.entity.ListeningLogEntity(
                         songId = song_id, title = title.orEmpty(), artist = artist.orEmpty(), coverUrl = cover_url,
                         listenedMs = ms / n,
-                        playedAt = date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli() + i * 11 * 60_000L,
+                        playedAt = RestoredPlays.restoredTime(date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli(), i),
                         synced = true
                     )
                 }

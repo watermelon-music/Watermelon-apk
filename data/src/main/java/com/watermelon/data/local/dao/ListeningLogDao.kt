@@ -16,7 +16,8 @@ interface ListeningLogDao {
     @Query("SELECT * FROM listening_log WHERE playedAt >= :from ORDER BY playedAt")
     suspend fun since(from: Long): List<ListeningLogEntity>
 
-    @Query("SELECT * FROM listening_log ORDER BY playedAt DESC LIMIT 1")
+    /** The newest play heard on this phone. Rows rebuilt from the cloud are left out (see RestoredPlays). */
+    @Query("SELECT * FROM listening_log WHERE playedAt % 60000 != 0 ORDER BY playedAt DESC LIMIT 1")
     suspend fun latest(): ListeningLogEntity?
 
     /** Adds more listened time to a play that is still going (the player reports it every 10 s). */

@@ -44,7 +44,7 @@ class RadioStationRepositoryImpl @Inject constructor(
     override suspend fun addFavorite(station: RadioStation) {
         val uuid = station.stationuuid ?: "${station.name}_${station.url}"
         dao.insertStation(station.toEntity("favorite"))
-        librarySync.get().soon()
+        librarySync.get().radioAdded(uuid)
         val userId = getUserId()
         if (userId != null) {
             runCatching {

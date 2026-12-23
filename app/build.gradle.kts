@@ -35,7 +35,7 @@ android {
             keyPassword = "android"
         }
         create("release") {
-            // Using same debug keystore for demo; replace with your production keystore.
+            // The old, public key. Published APKs are signed again with the private key: scripts/sign-apk.sh.
             storeFile = file("debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"

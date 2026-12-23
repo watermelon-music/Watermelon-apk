@@ -20,18 +20,29 @@ jobs:
           fetch-depth: 0
           lfs: true
 
+      # First, so nothing is bumped or published without the private key.
+      - name: Load the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the secrets RELEASE_KEYSTORE_BASE64 and RELEASE_KEYSTORE_PASSWORD."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          keytool -list -keystore "$RUNNER_TEMP/release.p12" -storepass:env KEYSTORE_PASSWORD -alias watermelon > /dev/null
+
       - name: Create local.properties from secrets
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> local.properties
           echo "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" >> local.properties
-          echo "SUPABASE_SERVICE_KEY=${{ secrets.SUPABASE_SERVICE_KEY }}" >> local.properties
           echo "PODCAST_INDEX_API_KEY=${{ secrets.PODCAST_INDEX_API_KEY }}" >> local.properties
           echo "PODCAST_INDEX_SECRET=${{ secrets.PODCAST_INDEX_SECRET }}" >> local.properties
           echo "JAMENDO_CLIENT_ID=${{ secrets.JAMENDO_CLIENT_ID }}" >> local.properties
           echo "WATERMELON_API_URL=${{ secrets.WATERMELON_API_URL }}" >> local.properties
-          echo "--- local.properties created ---"
-          cat local.properties | head -c 200
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -98,6 +109,14 @@ jobs:
       - name: Build Release APK
         run: ./gradlew assembleRelease
 
+      - name: Sign with the private key
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          export RELEASE_KEYSTORE="$RUNNER_TEMP/release.p12"
+          for apk in app/build/outputs/apk/release/*.apk; do bash scripts/sign-apk.sh "$apk"; done
+          rm -f "$RUNNER_TEMP/release.p12"
+
       - name: Get Head Commit Message
         id: commit
         run: |
@@ -115,7 +134,6 @@ jobs:
           git push origin "v$VERSION"
           
           # Create GitHub release and upload the release APK
-          # We use a wildcard in case the APK is named app-release-unsigned.apk due to missing keystores in CI
           gh release create "v$VERSION" app/build/outputs/apk/release/*.apk \
             --title "Release v$VERSION" \
             --notes "$MSG"

@@ -1,7 +1,7 @@
 package com.watermelon.feature.player
 
 import android.content.Context
-import android.os.Environment
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.watermelon.domain.model.Song
@@ -22,8 +22,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -99,34 +100,60 @@ class PlayerViewModel @Inject constructor(
     private val sessionStore: com.watermelon.data.session.PlaybackSessionStore
 ) : ViewModel() {
 
-    /** Song restored from the saved session after the app was closed: loads on the first Play. */
-    private var restoredPausedAt: Long? = null
+    /**
+     * Where the current song is between "chosen" and "in the audio engine". This is the one place
+     * that says so. Until it is [Loaded] the engine still holds the previous song (paused), so its
+     * position, errors and end must not be taken for the current song's.
+     */
+    private sealed interface Stage {
+        /** Nothing chosen. */
+        data object Empty : Stage
+        /** Shown paused after the app was reopened; loads on the first Play. */
+        data class Restored(val startAtMs: Long) : Stage
+        /** Its link is being found. */
+        data class Loading(val startAtMs: Long) : Stage
+        data object Loaded : Stage
+        /** It couldn't be loaded; Play tries again. */
+        data class Failed(val startAtMs: Long) : Stage
+    }
+
+    private var stage: Stage = Stage.Empty
+
+    /** Whether a song that is still loading should start by itself (false once the user pauses). */
+    private var wantsToPlay = true
 
     /** Last real position while playing (songId to ms). */
     private var lastPlayingPosition: Pair<String, Long>? = null
 
-    /** Saves queue + song + position so swiping the app away doesn't lose them. */
-    private fun saveSession() {
-        if (_uiState.value.isRadioStream || internalQueue.isEmpty() || currentIndex !in internalQueue.indices) return
-        val songId = internalQueue[currentIndex].id
+    /** The engine's position, if it really holds [songId]. */
+    private fun enginePosition(songId: String): Long? =
+        if (streamingRepository.nowPlaying()?.songId == songId) streamingRepository.currentPosition() else null
+
+    /** Position of the queue's current song, whatever stage it is in. */
+    private fun positionOf(songId: String): Long = when (val s = stage) {
+        is Stage.Restored -> s.startAtMs
+        is Stage.Loading -> s.startAtMs
+        is Stage.Failed -> s.startAtMs
         // When the app is swiped away the player is stopped first and may report 0:00, so fall
         // back to the last position seen while it was playing.
-        val live = streamingRepository.currentPosition()
-        val position = restoredPausedAt
-            ?: if (live > 0) live else lastPlayingPosition?.takeIf { it.first == songId }?.second ?: 0L
-        sessionStore.save(internalQueue.toList(), currentIndex, position, _uiState.value.playingFrom)
+        Stage.Loaded, Stage.Empty -> enginePosition(songId)?.takeIf { it > 0 }
+            ?: lastPlayingPosition?.takeIf { it.first == songId }?.second ?: 0L
+    }
+
+    /** Saves queue + song + position so swiping the app away doesn't lose them. */
+    private fun saveSession() {
+        if (_uiState.value.isRadioStream || currentIndex !in internalQueue.indices) return
+        sessionStore.save(internalQueue.toList(), currentIndex, positionOf(internalQueue[currentIndex].id), _uiState.value.playingFrom)
     }
 
     /** After the app was closed: show the last song paused where it stopped (doesn't auto-play). */
     private fun restoreSavedSession() {
-        if (internalQueue.isNotEmpty()) return
         val session = sessionStore.load() ?: return
         val song = session.current ?: return
         internalQueue.addAll(session.queue)
         originalQueue = internalQueue.toList()
         currentIndex = session.index
-        restoredPausedAt = session.positionMs
-        _queue.value = internalQueue.toList()
+        stage = Stage.Restored(session.positionMs)
         _uiState.update {
             it.copy(
                 currentSongId = song.id,
@@ -138,23 +165,10 @@ class PlayerViewModel @Inject constructor(
                 isBuffering = false,
                 positionMs = session.positionMs,
                 durationMs = song.durationMs,
-                playingFrom = session.playingFrom,
-                hasNext = currentIndex < internalQueue.size - 1,
-                hasPrevious = currentIndex > 0
+                playingFrom = session.playingFrom
             )
         }
-        commandDispatcher.hasNext = currentIndex < internalQueue.size - 1
-        commandDispatcher.hasPrevious = currentIndex > 0
-    }
-
-    /** First Play after a restore: load the song and continue from the saved position. */
-    private fun startRestoredIfNeeded(): Boolean {
-        val at = restoredPausedAt ?: return false
-        restoredPausedAt = null
-        val song = internalQueue.getOrNull(currentIndex) ?: return false
-        if (at > 0) pendingContinue = song.id to at
-        playCurrent()
-        return true
+        updateQueueState()
     }
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -178,21 +192,24 @@ class PlayerViewModel @Inject constructor(
     private val internalQueue = mutableListOf<Song>()
     private var originalQueue = listOf<Song>()
     private var currentIndex = -1
-    private var currentPlayStartMs: Long = 0L
     private var isShuffleOn = false
     private var repeatMode = RepeatMode.NONE
     private var consecutiveErrors = 0
-    private var currentExtractionJob: Job? = null
+    /** Loading the current song. Choosing another song cancels it, and with it any late result. */
+    private var playJob: Job? = null
+    /** Waiting to retry or skip after an error. */
+    private var recoveryJob: Job? = null
+    /** Looking for a song to continue with at the end of the queue. */
+    private var refillJob: Job? = null
+    private var lyricsJob: Job? = null
     private var prefetchJob: Job? = null
     private var insightsJob: Job? = null
     private var insightsSongId: String? = null
+    private val meter = ListeningMeter()
+    /** History writes, one after the other, so a song's time never lands on the next song's play. */
+    private var historyJob: Job? = null
     private val MAX_CONSECUTIVE_ERRORS = 3
     private val MAX_NETWORK_RETRIES = 6
-    private var recoveryJob: Job? = null
-    /** Song id + position to start from on the next [playCurrent] (error recovery). */
-    private var pendingResume: Pair<String, Long>? = null
-    /** Song id + position for a "Continue Listening" start (a normal play, not a recovery). */
-    private var pendingContinue: Pair<String, Long>? = null
     private var pendingPlayingFrom: String? = null
 
     /** The next [playQueue] comes from the playlist/Blend [name]; any other queue clears it. */
@@ -206,10 +223,9 @@ class PlayerViewModel @Inject constructor(
     private fun saveResumePosition() {
         saveSession()
         val songId = _uiState.value.currentSongId
-        if (songId.isBlank() || _uiState.value.isRadioStream) return
-        val live = streamingRepository.currentPosition()
-        val position = if (live > 0) live else lastPlayingPosition?.takeIf { it.first == songId }?.second ?: 0L
-        val duration = streamingRepository.duration().takeIf { it > 0 } ?: internalQueue.getOrNull(currentIndex)?.durationMs ?: 0L
+        if (songId.isBlank() || _uiState.value.isRadioStream || stage != Stage.Loaded) return
+        val position = positionOf(songId)
+        val duration = streamingRepository.duration().takeIf { it > 0 } ?: _uiState.value.durationMs
         val edit = resumePrefs.edit()
         // Finished (or barely started) songs start over next time.
         if (position < 10_000 || (duration > 0 && position > duration - 15_000)) edit.remove(songId) else edit.putLong(songId, position)
@@ -218,32 +234,47 @@ class PlayerViewModel @Inject constructor(
             resumePrefs.edit().apply { resumePrefs.all.keys.take(resumePrefs.all.size - 100).forEach { remove(it) } }.apply()
         }
     }
-    private var lastDatabaseUpdatePositionMs = 0L
+
+    /** Adds a play ([listenedMs] = 0) or more listened time to the history. */
+    private fun recordHistory(song: Song, listenedMs: Long) {
+        // Opened files stay private and off the history (their read access is temporary).
+        if (song.isOpenedFile) return
+        val before = historyJob
+        historyJob = viewModelScope.launch {
+            before?.join()
+            runCatching { userActionsRepository.recordRecentlyPlayed(song, listenedMs) }
+            if (listenedMs == 0L) runCatching { transitionTracker.recordPlayStart(song) }
+        }
+    }
+
+    /** Saves the time heard since last time, once it is at least [minMs]. */
+    private fun creditListening(minMs: Long) {
+        meter.take(
+            streamingRepository.nowPlaying()?.songId, streamingRepository.currentPosition(), minMs, SystemClock.elapsedRealtime()
+        )?.let { (song, ms) -> recordHistory(song, ms) }
+    }
 
     private var positionUpdateJob: Job? = null
     private var currentRadioStation: com.watermelon.domain.model.RadioStation? = null
-    private val _isSeeking = MutableStateFlow(false)
     private val _skipPositionUpdatesUntil = MutableStateFlow(0L)
 
     private fun startPositionUpdates() {
         if (positionUpdateJob?.isActive == true) return
         positionUpdateJob = viewModelScope.launch {
             while (true) {
-                if (!_isSeeking.value) {
-                    updatePosition()
-                }
-                if (streamingRepository.isPlaying()) {
+                val playing = stage == Stage.Loaded && streamingRepository.isPlaying()
+                updatePosition()
+                if (playing) {
                     val pos = streamingRepository.currentPosition()
-                    val id = _uiState.value.currentSongId
-                    if (pos > 0 && id.isNotBlank()) lastPlayingPosition = id to pos
-                }
-                // Every 5 s while playing, so a swipe-away loses at most a few seconds.
-                if (streamingRepository.isPlaying() && System.currentTimeMillis() - lastPositionSaveMs > 5_000) {
-                    lastPositionSaveMs = System.currentTimeMillis()
-                    saveResumePosition()
+                    streamingRepository.nowPlaying()?.songId?.let { if (pos > 0) lastPlayingPosition = it to pos }
+                    // Every 5 s while playing, so a swipe-away loses at most a few seconds.
+                    if (System.currentTimeMillis() - lastPositionSaveMs > 5_000) {
+                        lastPositionSaveMs = System.currentTimeMillis()
+                        saveResumePosition()
+                    }
                 }
                 // Higher frequency while actively playing to keep the slider smooth.
-                delay(if (streamingRepository.isPlaying()) 250L else 750L)
+                delay(if (playing) 250L else 750L)
             }
         }
     }
@@ -255,17 +286,24 @@ class PlayerViewModel @Inject constructor(
 
     private val listener = object : StreamingRepository.Callback {
         override fun onPlaybackStateChanged(isBuffering: Boolean) {
-            _uiState.update { it.copy(isBuffering = isBuffering) }
+            if (stage == Stage.Loaded) _uiState.update { it.copy(isBuffering = isBuffering) }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && stage != Stage.Loaded) {
+                // Play pressed in the notification while the engine still holds the previous song.
+                streamingRepository.pause()
+                resume()
+                return
+            }
             if (isPlaying) {
                 consecutiveErrors = 0
                 onSongPlaying()
                 // Remember the new song straight away, not only after 10 s.
                 saveSession()
+            } else if (stage == Stage.Loaded) {
+                saveResumePosition()
             }
-            if (!isPlaying) saveResumePosition()
             // Keep updating even when paused so the slider stays in sync after a seek.
             startPositionUpdates()
             _uiState.update { it.copy(isPlaying = isPlaying) }
@@ -276,29 +314,33 @@ class PlayerViewModel @Inject constructor(
         }
 
         override fun onDurationChanged(durationMs: Long) {
-            _uiState.update { it.copy(durationMs = durationMs) }
+            if (stage == Stage.Loaded) _uiState.update { it.copy(durationMs = durationMs) }
         }
 
         override fun onPlaybackError(error: String, httpStatus: Int?, isNetworkError: Boolean) {
+            if (stage != Stage.Loaded) return // the previous song's
+            if (!streamingRepository.playWhenReady()) {
+                // Paused: nothing to rescue now, Play loads it again.
+                _uiState.update { it.copy(isBuffering = false) }
+                return
+            }
             consecutiveErrors++
             val position = streamingRepository.currentPosition()
             val currentSong = internalQueue.getOrNull(currentIndex)
             Timber.w("Playback error #$consecutiveErrors at ${position}ms: $error")
-            if (_uiState.value.isRadioStream || currentSong == null) {
-                _uiState.update { it.copy(isBuffering = false, isPlaying = false, errorMessage = "Playback error. Retrying...") }
-                if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS) {
-                    viewModelScope.launch {
-                        delay(1000)
-                        _uiState.update { it.copy(errorMessage = null) }
-                        streamingRepository.recover()
-                    }
-                }
-                return
-            }
-            val songId = currentSong.id
             recoveryJob?.cancel()
             recoveryJob = viewModelScope.launch {
                 when {
+                    currentSong == null -> {
+                        if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS) {
+                            _uiState.update { it.copy(isBuffering = true, errorMessage = "Playback error. Retrying...") }
+                            delay(1000)
+                            _uiState.update { it.copy(errorMessage = null) }
+                            streamingRepository.recover()
+                        } else {
+                            fail("Couldn't play \"${_uiState.value.currentTitle}\".", 0L)
+                        }
+                    }
                     // Connection dropped: retry in place with backoff, keeping the position.
                     isNetworkError && consecutiveErrors <= MAX_NETWORK_RETRIES -> {
                         _uiState.update { it.copy(isBuffering = true, errorMessage = "Connection lost. Reconnecting…") }
@@ -306,90 +348,67 @@ class PlayerViewModel @Inject constructor(
                         _uiState.update { it.copy(errorMessage = null) }
                         streamingRepository.recover()
                     }
-                    isNetworkError -> {
-                        // Still offline: stop retrying and let the user resume (play retries).
-                        _uiState.update { it.copy(isBuffering = false, isPlaying = false, errorMessage = "No internet connection. Tap play to retry.") }
-                        consecutiveErrors = 0
-                    }
+                    // Still offline: stop retrying and let the user resume (play retries).
+                    isNetworkError -> fail("No internet connection. Tap play to retry.", position)
                     // Link expired or refused (403/410…) or a decode/source error: get a fresh
                     // link and continue from the same position.
                     consecutiveErrors <= MAX_CONSECUTIVE_ERRORS -> {
                         _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
-                        val sourceUrl = currentSong.audioUrl?.takeIf { it.isNotBlank() }
-                            ?: "https://www.youtube.com/watch?v=$songId"
-                        urlExtractor.invalidateCache(sourceUrl)
+                        urlExtractor.invalidateCache(currentSong.streamSource)
                         delay(500)
-                        if (internalQueue.getOrNull(currentIndex)?.id == songId) {
-                            pendingResume = songId to position
-                            playCurrent()
-                        }
+                        playCurrent(position, recovery = true)
                     }
                     // This song genuinely can't be played: say so and move on.
                     hasNextInternal() -> {
                         _uiState.update { it.copy(errorMessage = "Couldn't play \"${currentSong.title}\". Skipping.") }
-                        consecutiveErrors = 0
                         delay(1500)
-                        _uiState.update { it.copy(errorMessage = null) }
                         playNextInternal()
                     }
-                    else -> _uiState.update {
-                        it.copy(isBuffering = false, isPlaying = false, errorMessage = "Couldn't play \"${currentSong.title}\".")
-                    }
+                    else -> fail("Couldn't play \"${currentSong.title}\".", position)
                 }
             }
         }
 
         override fun onPlaybackCompleted() {
-            when (repeatMode) {
-                RepeatMode.ONE -> {
+            if (stage != Stage.Loaded) return
+            when {
+                repeatMode == RepeatMode.ONE -> {
+                    creditListening(1000L)
                     streamingRepository.seekTo(0)
                     streamingRepository.resume()
                 }
-                RepeatMode.ALL -> {
-                    if (hasNextInternal()) {
-                        playNextInternal()
-                    } else if (internalQueue.isNotEmpty()) {
-                        currentIndex = 0
-                        playCurrent()
-                    }
+                hasNextInternal() -> playNextInternal()
+                // Implicitly repeat playlists by default if they are > 1
+                internalQueue.size > 1 -> {
+                    currentIndex = 0
+                    playCurrent()
                 }
-                RepeatMode.NONE -> {
-                    if (hasNextInternal()) {
-                        playNextInternal()
-                    } else if (internalQueue.size > 1) { // Implicitly repeat playlists by default if they are > 1
-                        currentIndex = 0
-                        playCurrent()
-                    } else {
-                        val lastSong = internalQueue.getOrNull(currentIndex)
-                        if (lastSong != null) {
-                            _uiState.update { it.copy(isBuffering = true) }
-                            viewModelScope.launch {
-                                smartRefillQueue(lastSong)
-                            }
-                        } else {
-                            _uiState.update { it.copy(isPlaying = false, positionMs = 0) }
-                        }
-                    }
-                }
+                internalQueue.isNotEmpty() -> refillAndPlayNext()
+                else -> _uiState.update { it.copy(isPlaying = false, positionMs = 0) }
             }
         }
     }
 
+    private val nextCommand: () -> Unit = { playNext() }
+    private val previousCommand: () -> Unit = { playPrevious() }
+
     init {
         streamingRepository.addListener(listener)
-        restoreFromPlayer()
-        restoreSavedSession()
+        if (!restoreFromPlayer()) restoreSavedSession()
         viewModelScope.launch {
             var previous: Map<String, SongDownloadState> = emptyMap()
             downloadRepository.downloadStates.collect { states ->
                 val songId = _uiState.value.currentSongId
                 val state = states[songId]
-                if (state != null && state != previous[songId]) applyDownloadState(songId, state)
+                // Gone from the map = cancelled or deleted: ask what is really on the phone.
+                if (state != previous[songId]) {
+                    if (state != null) applyDownloadState(songId, state) else refreshDownloadState(songId)
+                }
                 previous = states
             }
         }
-        commandDispatcher.onNext = { playNext() }
-        commandDispatcher.onPrevious = { playPrevious() }
+        commandDispatcher.onNext = nextCommand
+        commandDispatcher.onPrevious = previousCommand
         loadPlaylists()
         updatePosition()
         // Always run the position updater while the ViewModel is alive; the loop
@@ -409,44 +428,58 @@ class PlayerViewModel @Inject constructor(
      * The player lives in PlaybackService and outlives this ViewModel. When the app is reopened
      * (e.g. from the media notification) with a song already playing, show it again — otherwise
      * the mini-player stays hidden because this fresh ViewModel has no current song.
+     * Returns false if the engine holds nothing.
      */
-    private fun restoreFromPlayer() {
-        val now = runCatching { streamingRepository.nowPlaying() }.getOrNull() ?: return
-        if (now.title.isBlank() && now.songId == null) return
-        val isSong = now.songId != null
-        if (isSong) {
-            internalQueue.clear()
-            internalQueue.add(
-                Song(
-                    id = now.songId!!,
-                    title = now.title,
-                    artistId = "",
-                    artistName = now.artist,
-                    albumId = null,
-                    albumName = null,
-                    durationMs = streamingRepository.duration(),
-                    coverUrl = now.artworkUrl,
-                    audioUrl = now.sourceUrl,
-                    genre = null,
-                    releaseDate = null
+    private fun restoreFromPlayer(): Boolean {
+        val now = runCatching { streamingRepository.nowPlaying() }.getOrNull() ?: return false
+        if (now.title.isBlank() && now.songId == null) return false
+        val songId = now.songId
+        var playingFrom: String? = null
+        if (songId != null) {
+            // The rest of the queue is in the saved session, if it was playing this song.
+            val session = sessionStore.load()
+            val index = session?.let { s -> if (s.current?.id == songId) s.index else s.queue.indexOfFirst { it.id == songId } } ?: -1
+            if (session != null && index >= 0) {
+                internalQueue.addAll(session.queue)
+                currentIndex = index
+                playingFrom = session.playingFrom
+            } else {
+                internalQueue.add(
+                    Song(
+                        id = songId,
+                        title = now.title,
+                        artistId = "",
+                        artistName = now.artist,
+                        albumId = null,
+                        albumName = null,
+                        durationMs = streamingRepository.duration(),
+                        coverUrl = now.artworkUrl,
+                        audioUrl = now.sourceUrl,
+                        genre = null,
+                        releaseDate = null
+                    )
                 )
-            )
+                currentIndex = 0
+            }
             originalQueue = internalQueue.toList()
-            currentIndex = 0
-            currentPlayStartMs = System.currentTimeMillis()
+            meter.start(internalQueue[currentIndex], streamingRepository.currentPosition(), SystemClock.elapsedRealtime())
         }
+        stage = Stage.Loaded
         _uiState.update {
             it.copy(
-                currentSongId = now.songId.orEmpty(),
-                isRadioStream = !isSong,
+                currentSongId = songId.orEmpty(),
+                isRadioStream = songId == null,
                 currentTitle = now.title,
                 currentArtist = now.artist,
                 artworkUrl = now.artworkUrl,
                 isPlaying = streamingRepository.isPlaying(),
                 positionMs = streamingRepository.currentPosition(),
-                durationMs = streamingRepository.duration()
+                durationMs = streamingRepository.duration(),
+                playingFrom = playingFrom
             )
         }
+        updateQueueState()
+        return true
     }
 
     private fun loadPlaylists() {
@@ -491,229 +524,216 @@ class PlayerViewModel @Inject constructor(
      */
     fun playQueue(songs: List<Song>, startIndex: Int = 0, resume: Boolean = false) {
         if (songs.isEmpty()) return
+        finishCurrentSong()
         _uiState.update { it.copy(playingFrom = pendingPlayingFrom) }
         pendingPlayingFrom = null
-        if (resume) {
-            songs.getOrNull(startIndex)?.let { song ->
-                val saved = resumePrefs.getLong(song.id, 0L)
-                if (saved > 0) pendingContinue = song.id to saved
-            }
-        }
         originalQueue = songs.toList()
         internalQueue.clear()
         internalQueue.addAll(songs)
         currentIndex = startIndex.coerceIn(0, internalQueue.size - 1)
+        val startAtMs = if (resume) resumePrefs.getLong(internalQueue[currentIndex].id, 0L) else 0L
         if (isShuffleOn) {
             shuffleQueue()
         }
-        playCurrent()
+        playCurrent(startAtMs)
     }
 
-    fun loadAndPlay(
-        sourceUrl: String,
-        title: String,
-        artist: String,
-        artwork: String,
-        songId: String = "",
-        isRadioStream: Boolean = false,
-        durationMs: Long = 0L,
-        radioStation: com.watermelon.domain.model.RadioStation? = null,
-        startPositionMs: Long = 0L,
-        isRecovery: Boolean = false
-    ) {
-        currentRadioStation = if (isRadioStream) radioStation else null
-        if (isRadioStream && radioStation != null) {
-            viewModelScope.launch {
-                val favs = runCatching { radioStationRepository.getFavoriteStations().first() }.getOrDefault(emptyList())
-                val uuid = radioStation.stationuuid ?: "${radioStation.name}_${radioStation.url}"
-                val isFav = favs.any { (it.stationuuid ?: "${it.name}_${it.url}") == uuid }
-                _uiState.update { it.copy(isFavorite = isFav) }
-            }
+    /** Plays a live station. It replaces the queue: Next, Download etc. have no song to act on. */
+    fun playRadio(station: com.watermelon.domain.model.RadioStation) {
+        finishCurrentSong()
+        pendingPlayingFrom = null
+        internalQueue.clear()
+        originalQueue = emptyList()
+        currentIndex = -1
+        startLoading(0L)
+        lyricsJob?.cancel()
+        prefetchJob?.cancel()
+        insightsJob?.cancel()
+        insightsSongId = null
+        consecutiveErrors = 0
+        currentRadioStation = station
+        val title = station.name ?: "Unknown Station"
+        _uiState.update {
+            it.copy(
+                currentTitle = title,
+                currentArtist = station.country.orEmpty(),
+                artworkUrl = station.favicon.orEmpty(),
+                currentSongId = "",
+                isRadioStream = true,
+                isPlaying = false,
+                isBuffering = true,
+                errorMessage = null,
+                playingFrom = null,
+                positionMs = 0L,
+                durationMs = 0L,
+                artist = null,
+                lyrics = null,
+                isLyricsLoading = false,
+                isDownloading = false,
+                isDownloaded = false
+            )
         }
-        currentExtractionJob?.cancel()
-        // A recovery reload keeps counting errors so a song that keeps failing is eventually
-        // skipped (a retry from 0:00 is still a retry, not a new song).
-        if (!isRecovery) consecutiveErrors = 0
-        currentExtractionJob = viewModelScope.launch {
-            // Show the new song's details right away, before its stream URL is ready, so the
-            // previous song's title/artist/artwork never linger next to the new song.
-            _uiState.update {
-                it.copy(
-                    currentTitle = title,
-                    currentArtist = artist,
-                    artworkUrl = artwork,
-                    currentSongId = songId,
-                    isBuffering = true,
-                    errorMessage = null,
-                    isRadioStream = isRadioStream,
-                    positionMs = startPositionMs,
-                    durationMs = if (durationMs > 0) durationMs else 0L
-                ) 
-            }
-            if (!isRadioStream && songId.isNotBlank()) refreshDownloadState(songId)
-            if (sourceUrl.startsWith("content://") ||
-                sourceUrl.startsWith("file:") ||
-                sourceUrl.startsWith("/")) {
+        updateQueueState()
+        playJob = viewModelScope.launch {
+            launch { showRadioFavorite(station) }
+            open(station.url.orEmpty(), title, station.country.orEmpty(), station.favicon.orEmpty(), song = null)
+        }
+    }
+
+    private suspend fun showRadioFavorite(station: com.watermelon.domain.model.RadioStation) {
+        fun key(s: com.watermelon.domain.model.RadioStation) = s.stationuuid ?: "${s.name}_${s.url}"
+        val favs = attempt { radioStationRepository.getFavoriteStations().first() }.orEmpty()
+        if (currentRadioStation === station) _uiState.update { it.copy(isFavorite = favs.any { f -> key(f) == key(station) }) }
+    }
+
+    /** [block]'s result, or null if it failed. Unlike runCatching it lets a cancelled job stop. */
+    private suspend fun <T> attempt(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "Player step failed")
+        null
+    }
+
+    /** Saves the position and the unsaved listening time of the song that is about to be replaced. */
+    private fun finishCurrentSong() {
+        if (stage == Stage.Loaded) {
+            saveResumePosition()
+            creditListening(1000L)
+        }
+        meter.stop()
+    }
+
+    /** From here until [open] succeeds the engine is silent: the old song never plays under the new title. */
+    private fun startLoading(startAtMs: Long) {
+        playJob?.cancel()
+        recoveryJob?.cancel()
+        refillJob?.cancel()
+        stage = Stage.Loading(startAtMs)
+        wantsToPlay = true
+        streamingRepository.pause()
+    }
+
+    private fun fail(message: String, startAtMs: Long) {
+        stage = Stage.Failed(startAtMs)
+        consecutiveErrors = 0
+        streamingRepository.pause()
+        _uiState.update { it.copy(isPlaying = false, isBuffering = false, errorMessage = message) }
+    }
+
+    private val Song.streamSource: String
+        get() = audioUrl?.takeIf { it.isNotBlank() } ?: "https://www.youtube.com/watch?v=$id"
+
+    /** The downloaded file if there is one, else the online address. */
+    private suspend fun sourceFor(song: Song): String {
+        val path = attempt { downloadRepository.getDownloadPath(song.id) } ?: return song.streamSource
+        return when {
+            path.startsWith("content://") -> path
+            File(path).exists() -> android.net.Uri.fromFile(File(path)).toString()
+            else -> song.streamSource
+        }
+    }
+
+    /** Finds the playable address for [sourceUrl] and hands it to the engine. Runs inside [playJob]. */
+    private suspend fun open(sourceUrl: String, title: String, artist: String, artwork: String, song: Song?) {
+        fun startAt() = (stage as? Stage.Loading)?.startAtMs ?: 0L
+        try {
+            val isLocal = sourceUrl.startsWith("content://") || sourceUrl.startsWith("file:") || sourceUrl.startsWith("/")
+            val playUrl = if (isLocal) {
                 // Normalize local-file inputs to a canonical URI that ExoPlayer's
                 // DefaultDataSource can read for seeking. content:// URIs are passed
                 // through as-is so the system content resolver handles them.
-                val playUrl = when {
-                    sourceUrl.startsWith("content://") -> sourceUrl
+                when {
                     sourceUrl.startsWith("/") -> android.net.Uri.fromFile(File(sourceUrl)).toString()
-                    sourceUrl.startsWith("file:///") -> sourceUrl
-                    sourceUrl.startsWith("file://") -> sourceUrl
-                    sourceUrl.startsWith("file:/") -> "file:///" + sourceUrl.substringAfter("file:/")
+                    sourceUrl.startsWith("file:/") && !sourceUrl.startsWith("file://") -> "file:///" + sourceUrl.substringAfter("file:/")
                     else -> sourceUrl
                 }
-                Timber.d("Local playback requested. playUrl: $playUrl")
-                streamingRepository.play(
-                    playUrl, title, artist, artwork,
-                    cacheKey = songId.takeIf { it.isNotBlank() },
-                    sourceUrl = sourceUrl,
-                    startPositionMs = startPositionMs
-                )
-                _uiState.update {
-                    it.copy(
-                        currentTitle = title,
-                        currentArtist = artist,
-                        artworkUrl = artwork,
-                        currentSongId = songId,
-                        isBuffering = false,
-                        positionMs = startPositionMs,
-                        // Keep any known duration from metadata until the player reports the actual one.
-                        durationMs = if (durationMs > 0) durationMs else 0L
-                    )
-                }
-                return@launch
+            } else {
+                val found = urlExtractor.extractAudioUrl(sourceUrl)
+                // Another song may have been chosen while this one's link was being found.
+                currentCoroutineContext().ensureActive()
+                found.getOrThrow().replace(Regex("[?&]range=[^&]*"), "").replace(Regex("[?&]$"), "")
             }
-            runCatching {
-                val extractResult = urlExtractor.extractAudioUrl(sourceUrl)
-                extractResult
-                    .onSuccess { directUrl ->
-                        val cleanUrl = directUrl.replace(Regex("[?&]range=[^&]*"), "")
-                            .replace(Regex("[?&]$"), "")
-                        // Songs without a cover (e.g. from a playlist file) use the matched video's thumbnail.
-                        val artwork = artwork.ifBlank {
-                            urlExtractor.videoIdFor(sourceUrl)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }.orEmpty()
-                        }
-                        if (artwork.isNotBlank() && songId.isNotBlank()) {
-                            // Keep it on the queued song too, so history and Continue Listening show it.
-                            val i = internalQueue.indexOfFirst { it.id == songId && it.coverUrl.isNullOrBlank() }
-                            if (i >= 0) internalQueue[i] = internalQueue[i].copy(coverUrl = artwork)
-                        }
-                        streamingRepository.play(
-                            cleanUrl, title, artist, artwork,
-                            cacheKey = songId.takeIf { !isRadioStream && it.isNotBlank() },
-                            sourceUrl = sourceUrl,
-                            startPositionMs = startPositionMs
-                        )
-                        _uiState.update {
-                            it.copy(
-                                currentTitle = title,
-                                currentArtist = artist,
-                                artworkUrl = artwork,
-                                currentSongId = songId,
-                                isBuffering = false,
-                                positionMs = startPositionMs,
-                                durationMs = if (durationMs > 0) durationMs else 0L
-                            )
-                        }
-                    }
-                    .onFailure { e ->
-                        _uiState.update {
-                            it.copy(isBuffering = false, errorMessage = "Something went wrong. Please try again.")
-                        }
-                    }
-            }.onFailure { e ->
-                _uiState.update {
-                    it.copy(isBuffering = false, errorMessage = e.localizedMessage ?: "Playback error")
-                }
+            // Songs without a cover (e.g. from a playlist file) use the matched video's thumbnail.
+            val cover = artwork.ifBlank {
+                if (isLocal) "" else urlExtractor.videoIdFor(sourceUrl)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }.orEmpty()
             }
+            currentCoroutineContext().ensureActive()
+            var playing = song
+            if (song != null && cover.isNotBlank() && song.coverUrl.isNullOrBlank()) {
+                // Keep it on the queued song too, so history and Continue Listening show it.
+                playing = song.copy(coverUrl = cover)
+                val i = internalQueue.indexOfFirst { it.id == song.id && it.coverUrl.isNullOrBlank() }
+                if (i >= 0) internalQueue[i] = internalQueue[i].copy(coverUrl = cover)
+            }
+            val startAtMs = startAt()
+            stage = Stage.Loaded
+            _uiState.update { it.copy(artworkUrl = cover) }
+            streamingRepository.play(
+                playUrl, title, artist, cover,
+                cacheKey = song?.id?.takeIf { it.isNotBlank() },
+                sourceUrl = sourceUrl,
+                startPositionMs = startAtMs,
+                playWhenReady = wantsToPlay
+            )
+            if (playing != null) meter.start(playing, startAtMs, SystemClock.elapsedRealtime())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Couldn't open \"$title\"")
+            fail("Something went wrong. Please try again.", startAt())
         }
     }
 
-    private fun playCurrent() {
+    /**
+     * Loads the queue's current song and plays it from [startAtMs]. [recovery] = the same play goes
+     * on after an error: it isn't a new play in the history, and errors keep counting so a song
+     * that keeps failing is eventually skipped.
+     */
+    private fun playCurrent(startAtMs: Long = 0L, recovery: Boolean = false) {
         val song = internalQueue.getOrNull(currentIndex) ?: return
-        restoredPausedAt = null
-        val recovery = pendingResume?.takeIf { it.first == song.id }
-        val recoveryPositionMs = recovery?.second ?: 0L
-        pendingResume = null
-        val isRecovery = recoveryPositionMs > 0
-        val isRetry = recovery != null
-        val continuePositionMs = pendingContinue?.takeIf { it.first == song.id }?.second ?: 0L
-        pendingContinue = null
-        val startPositionMs = if (isRecovery) recoveryPositionMs else continuePositionMs
-        if (!isRecovery && _uiState.value.currentSongId.isNotBlank() && _uiState.value.currentSongId != song.id) saveResumePosition()
-        val previousId = _uiState.value.currentSongId
-        if (currentPlayStartMs > 0 && previousId.isNotBlank() && previousId != song.id) {
-            val previousPosition = _uiState.value.positionMs
-            val unsavedMs = previousPosition - lastDatabaseUpdatePositionMs
-            val previousSong = internalQueue.find { it.id == previousId }
-            if (unsavedMs >= 1000L && previousSong != null && !previousSong.isOpenedFile) {
-                viewModelScope.launch {
-                    runCatching {
-                        userActionsRepository.recordRecentlyPlayed(
-                            previousSong,
-                            unsavedMs.coerceIn(0, previousSong.durationMs)
-                        )
-                    }
-                }
-            }
+        if (recovery) creditListening(1000L) else finishCurrentSong()
+        startLoading(startAtMs)
+        currentRadioStation = null
+        val isNewSong = _uiState.value.currentSongId != song.id
+        if (!recovery) {
+            consecutiveErrors = 0
+            recordHistory(song, 0L)
         }
-        if (!isRecovery) {
-            lastDatabaseUpdatePositionMs = 0L
-            currentPlayStartMs = System.currentTimeMillis()
+        if (insightsSongId != song.id) {
+            insightsJob?.cancel()
+            insightsSongId = null
         }
-        viewModelScope.launch {
-            // Opened files stay private and off the history (their read access is temporary).
-            if (!isRecovery && !song.isOpenedFile) {
-                runCatching { userActionsRepository.recordRecentlyPlayed(song, 0L) }
-                runCatching { transitionTracker.recordPlayStart(song) }
-            }
-            val favorites = runCatching { userActionsRepository.getFavorites().first() }.getOrDefault(emptyList())
-            _uiState.update { 
-                it.copy(
-                    isFavorite = favorites.any { f -> f.id == song.id },
-                    artist = if (it.currentSongId == song.id) it.artist else null,
-                    isDownloading = false,
-                    isDownloaded = false,
-                    positionMs = startPositionMs,
-                    durationMs = if (song.durationMs > 0) song.durationMs else 0L
-                ) 
-            }
-
-            val localPath = runCatching { downloadRepository.getDownloadPath(song.id) }.getOrNull()
-            val audioUrl = when {
-                localPath == null -> {
-                    song.audioUrl?.takeIf { it.isNotBlank() }
-                        ?: "https://www.youtube.com/watch?v=${song.id}"
-                }
-                localPath.startsWith("content://") -> {
-                    localPath
-                }
-                else -> {
-                    val localFile = File(localPath)
-                    if (localFile.exists()) android.net.Uri.fromFile(localFile).toString()
-                    else song.audioUrl?.takeIf { it.isNotBlank() }
-                        ?: "https://www.youtube.com/watch?v=${song.id}"
-                }
-            }
-            loadAndPlay(
-                sourceUrl = audioUrl,
-                title = song.title,
-                artist = song.artistName,
-                artwork = song.coverUrl ?: "",
-                songId = song.id,
+        // Show the new song's details right away, before its stream URL is ready, so the
+        // previous song's title/artist/artwork never linger next to the new song.
+        _uiState.update {
+            it.copy(
+                currentTitle = song.title,
+                currentArtist = song.artistName,
+                artworkUrl = song.coverUrl.orEmpty(),
+                currentSongId = song.id,
                 isRadioStream = false,
-                durationMs = song.durationMs,
-                radioStation = null,
-                startPositionMs = startPositionMs,
-                isRecovery = isRetry
+                isPlaying = false,
+                isBuffering = true,
+                errorMessage = null,
+                positionMs = startAtMs,
+                durationMs = song.durationMs.coerceAtLeast(0L),
+                artist = if (isNewSong) null else it.artist,
+                isDownloading = if (isNewSong) false else it.isDownloading,
+                isDownloaded = if (isNewSong) false else it.isDownloaded
             )
-            if (isRecovery) return@launch
-            prefetchNextSongUrl()
-            updateQueueState()
-            fetchLyrics(song)
+        }
+        updateQueueState()
+        refreshDownloadState(song.id)
+        if (isNewSong || _uiState.value.lyrics == null) fetchLyrics(song)
+        playJob = viewModelScope.launch {
+            launch {
+                val favorites = attempt { userActionsRepository.getFavorites().first() }.orEmpty()
+                _uiState.update { it.copy(isFavorite = favorites.any { f -> f.id == song.id }) }
+            }
+            if (!recovery) prefetchNextSongUrl()
+            open(sourceFor(song), song.title, song.artistName, song.coverUrl.orEmpty(), song)
         }
     }
 
@@ -743,58 +763,77 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun fetchLyrics(song: Song) {
-        viewModelScope.launch {
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
             _uiState.update { it.copy(lyrics = null, isLyricsLoading = true) }
-            val result = lyricsRepository.getLyrics(song.artistName, song.title)
-            result
-                .onSuccess { lyrics ->
-                    _uiState.update { it.copy(lyrics = lyrics, isLyricsLoading = false) }
-                }
-                .onFailure {
-                    _uiState.update { it.copy(lyrics = null, isLyricsLoading = false) }
-                }
+            val lyrics = lyricsRepository.getLyrics(song.artistName, song.title).getOrNull()
+            // Late lyrics must not land on the next song.
+            ensureActive()
+            _uiState.update { it.copy(lyrics = lyrics, isLyricsLoading = false) }
         }
     }
 
     fun retryCurrent() {
-        if (currentIndex in internalQueue.indices) {
-            playCurrent()
+        val station = currentRadioStation
+        when {
+            station != null -> playRadio(station)
+            currentIndex in internalQueue.indices -> playCurrent(positionOf(internalQueue[currentIndex].id))
+            // Radio that was already playing when the app was reopened.
+            stage is Stage.Failed && streamingRepository.recover() -> {
+                stage = Stage.Loaded
+                _uiState.update { it.copy(errorMessage = null) }
+            }
         }
     }
 
     fun togglePlayPause() {
-        if (startRestoredIfNeeded()) return
-        if (streamingRepository.isPlaying()) {
-            streamingRepository.pause()
-        } else {
-            streamingRepository.resume()
+        val active = when (stage) {
+            is Stage.Loading -> wantsToPlay
+            Stage.Loaded -> streamingRepository.isPlayRequested()
+            else -> false
         }
+        if (active) pause() else resume()
     }
 
     fun resume() {
-        if (startRestoredIfNeeded()) return
-        if (!streamingRepository.isPlaying()) {
-            streamingRepository.resume()
+        when (val s = stage) {
+            Stage.Empty -> Unit
+            is Stage.Restored -> playCurrent(s.startAtMs)
+            is Stage.Failed -> retryCurrent()
+            is Stage.Loading -> {
+                wantsToPlay = true
+                _uiState.update { it.copy(isBuffering = true) }
+            }
+            Stage.Loaded -> {
+                recoveryJob?.cancel()
+                refillJob?.cancel()
+                _uiState.update { it.copy(errorMessage = null) }
+                streamingRepository.resume()
+            }
         }
     }
 
+    /** Also stops a song that is still loading or waiting for the connection. */
     fun pause() {
-        if (streamingRepository.isPlaying()) {
-            streamingRepository.pause()
+        when (stage) {
+            is Stage.Loading -> {
+                wantsToPlay = false
+                _uiState.update { it.copy(isBuffering = false) }
+            }
+            Stage.Loaded -> {
+                if (recoveryJob?.isActive == true || refillJob?.isActive == true) {
+                    recoveryJob?.cancel()
+                    refillJob?.cancel()
+                    _uiState.update { it.copy(isBuffering = false, errorMessage = null) }
+                }
+                streamingRepository.pause()
+            }
+            else -> Unit
         }
     }
 
     fun playNext() {
-        if (hasNextInternal()) {
-            playNextInternal()
-        } else {
-            val currentSong = internalQueue.getOrNull(currentIndex)
-            if (currentSong != null) {
-                viewModelScope.launch {
-                    smartRefillQueue(currentSong)
-                }
-            }
-        }
+        if (hasNextInternal()) playNextInternal() else refillAndPlayNext()
     }
 
     fun playPrevious() {
@@ -802,22 +841,31 @@ class PlayerViewModel @Inject constructor(
             currentIndex--
             playCurrent()
         } else if (internalQueue.isNotEmpty()) {
-            currentIndex = internalQueue.size - 1
-            playCurrent()
+            seekTo(0L)
         }
     }
 
     fun seekTo(positionMs: Long) {
         val duration = _uiState.value.durationMs
         val clamped = if (duration > 0) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
-        _skipPositionUpdatesUntil.value = System.currentTimeMillis() + 500
         _uiState.update { it.copy(positionMs = clamped) }
-        streamingRepository.seekTo(clamped)
-        lastDatabaseUpdatePositionMs = clamped
+        when (stage) {
+            // Not in the engine yet: it will start there.
+            is Stage.Restored -> stage = Stage.Restored(clamped)
+            is Stage.Loading -> stage = Stage.Loading(clamped)
+            is Stage.Failed -> stage = Stage.Failed(clamped)
+            Stage.Loaded -> {
+                creditListening(1000L)
+                _skipPositionUpdatesUntil.value = System.currentTimeMillis() + 500
+                streamingRepository.seekTo(clamped)
+                meter.seekedTo(clamped, SystemClock.elapsedRealtime())
+            }
+            Stage.Empty -> Unit
+        }
     }
 
-    fun updatePosition() {
-        if (_isSeeking.value) return
+    private fun updatePosition() {
+        if (stage != Stage.Loaded) return
         if (System.currentTimeMillis() < _skipPositionUpdatesUntil.value) return
         val pos = streamingRepository.currentPosition().coerceAtLeast(0L)
         val dur = streamingRepository.duration()
@@ -827,28 +875,7 @@ class PlayerViewModel @Inject constructor(
                 durationMs = if (dur > 0) dur else it.durationMs
             )
         }
-
-        val currentSong = internalQueue.getOrNull(currentIndex)
-        if (streamingRepository.isPlaying() && currentSong != null && !currentSong.isOpenedFile) {
-            val elapsedSinceLastUpdate = pos - lastDatabaseUpdatePositionMs
-            if (elapsedSinceLastUpdate >= 10000L) { // 10 seconds
-                lastDatabaseUpdatePositionMs = pos
-                viewModelScope.launch {
-                    runCatching {
-                        userActionsRepository.recordRecentlyPlayed(
-                            currentSong,
-                            elapsedSinceLastUpdate
-                        )
-                    }
-                }
-            } else if (elapsedSinceLastUpdate < 0L) {
-                lastDatabaseUpdatePositionMs = pos
-            }
-        }
-    }
-
-    fun setSeeking(seeking: Boolean) {
-        _isSeeking.value = seeking
+        if (streamingRepository.isPlaying()) creditListening(10_000L)
     }
 
     fun setVolume(volume: Float) {
@@ -863,7 +890,7 @@ class PlayerViewModel @Inject constructor(
             val currentSong = internalQueue.getOrNull(currentIndex)
             internalQueue.clear()
             internalQueue.addAll(originalQueue)
-            currentIndex = internalQueue.indexOfFirst { it.id == currentSong?.id }.coerceAtLeast(0)
+            currentIndex = internalQueue.indexOfFirst { it.id == currentSong?.id }.coerceAtLeast(if (internalQueue.isEmpty()) -1 else 0)
         }
         updateQueueState()
     }
@@ -959,7 +986,7 @@ class PlayerViewModel @Inject constructor(
     private suspend fun refillUpcoming(currentSong: Song) {
         val remaining = internalQueue.size - currentIndex - 1
         if (remaining >= 10 || !autoplayEngine.isAutoplayEnabled()) return
-        runCatching {
+        attempt {
             val excludeIds = internalQueue.map { it.id }.toSet()
             // Ranked across all sources at once (takes a few seconds; the song keeps playing).
             val batch = autoplayEngine.buildUpNext(currentSong, excludeIds, 10 - remaining).toMutableList()
@@ -968,9 +995,7 @@ class PlayerViewModel @Inject constructor(
                 autoplayEngine.findNextSong(currentSong, excludeIds + batch.map { it.id })?.let { batch.add(it) }
             }
             if (batch.isNotEmpty() && internalQueue.getOrNull(currentIndex)?.id == currentSong.id) {
-                internalQueue.addAll(batch)
-                originalQueue = internalQueue.toList()
-                updateQueueState()
+                appendToQueue(batch)
                 prefetchNextSongUrl()
             }
         }
@@ -986,7 +1011,7 @@ class PlayerViewModel @Inject constructor(
                 internalQueue.add(0, currentSong)
             }
         }
-        currentIndex = 0
+        currentIndex = if (internalQueue.isEmpty()) -1 else 0
     }
 
     private fun updateQueueState() {
@@ -996,8 +1021,7 @@ class PlayerViewModel @Inject constructor(
                 hasNext = hasNextInternal(),
                 hasPrevious = currentIndex > 0,
                 isShuffleOn = isShuffleOn,
-                repeatMode = repeatMode,
-                currentSongId = internalQueue.getOrNull(currentIndex)?.id ?: ""
+                repeatMode = repeatMode
             )
         }
         commandDispatcher.hasNext = hasNextInternal()
@@ -1021,23 +1045,28 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private fun smartRefillQueue(lastSong: Song) {
-        // AutoplayRepositoryImpl maintains an internal batch cache.
-        // Calling findNextSong refills the cache automatically when it drops below 10 songs.
-        viewModelScope.launch {
-            val excludeIds = internalQueue.map { it.id }.toSet()
-            val nextSong = runCatching {
-                autoplayEngine.findNextSong(lastSong, excludeIds)
-            }.getOrNull()
-            if (nextSong != null) {
-                internalQueue.add(nextSong)
-                originalQueue = internalQueue.toList()
-                currentIndex++
-                playCurrent()
-            } else {
-                _uiState.update { it.copy(isPlaying = false, positionMs = 0, isBuffering = false) }
-            }
+    /** At the end of the queue: finds one more song and plays it. One search at a time. */
+    private fun refillAndPlayNext() {
+        if (refillJob?.isActive == true) return
+        val lastSong = internalQueue.getOrNull(currentIndex) ?: return
+        _uiState.update { it.copy(isBuffering = true) }
+        refillJob = viewModelScope.launch {
+            // AutoplayRepositoryImpl maintains an internal batch cache.
+            // Calling findNextSong refills the cache automatically when it drops below 10 songs.
+            val nextSong = attempt { autoplayEngine.findNextSong(lastSong, internalQueue.map { it.id }.toSet()) }
+            ensureActive()
+            // The queue may have been topped up meanwhile.
+            if (currentIndex >= internalQueue.size - 1 && nextSong != null) appendToQueue(listOf(nextSong))
+            if (currentIndex < internalQueue.size - 1) playNextInternal()
+            else _uiState.update { it.copy(isBuffering = false) }
         }
+    }
+
+    /** Autoplay songs go to the end of both orders, so turning shuffle off still restores the original. */
+    private fun appendToQueue(songs: List<Song>) {
+        internalQueue.addAll(songs)
+        originalQueue = originalQueue + songs
+        updateQueueState()
     }
 
     fun startDownload() {
@@ -1090,8 +1119,7 @@ class PlayerViewModel @Inject constructor(
                 _sleepTimerRemainingSeconds.value = remaining
             }
             if (_sleepTimerRemainingSeconds.value != null) {
-                streamingRepository.pause()
-                _uiState.update { it.copy(isPlaying = false) }
+                pause()
                 _sleepTimerRemainingSeconds.value = null
             }
         }
@@ -1107,17 +1135,21 @@ class PlayerViewModel @Inject constructor(
      * doesn't keep showing the previous user's last track.
      */
     fun clearPlayer() {
-        currentExtractionJob?.cancel()
-        sleepTimerJob?.cancel()
+        listOf(playJob, recoveryJob, refillJob, lyricsJob, prefetchJob, insightsJob, sleepTimerJob).forEach { it?.cancel() }
+        stage = Stage.Empty
+        meter.stop()
         runCatching { streamingRepository.stop() }
         internalQueue.clear()
         originalQueue = emptyList()
         currentIndex = -1
         consecutiveErrors = 0
-        _queue.value = emptyList()
+        insightsSongId = null
+        lastPlayingPosition = null
+        pendingPlayingFrom = null
+        currentRadioStation = null
         _sleepTimerRemainingSeconds.value = null
-        _uiState.value = PlayerUiState()
-        restoredPausedAt = null
+        _uiState.update { PlayerUiState(isPremium = it.isPremium) }
+        updateQueueState()
         sessionStore.clear()
     }
 
@@ -1135,10 +1167,13 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
         stopPositionUpdates()
         streamingRepository.removeListener(listener)
-        commandDispatcher.onNext = null
-        commandDispatcher.onPrevious = null
-        commandDispatcher.onQueueStateChanged = null
-        commandDispatcher.hasNext = false
-        commandDispatcher.hasPrevious = false
+        // onQueueStateChanged belongs to PlaybackService, which outlives this screen. The commands
+        // are only removed if a newer ViewModel hasn't taken over.
+        if (commandDispatcher.onNext === nextCommand) {
+            commandDispatcher.onNext = null
+            commandDispatcher.onPrevious = null
+            commandDispatcher.hasNext = false
+            commandDispatcher.hasPrevious = false
+        }
     }
 }

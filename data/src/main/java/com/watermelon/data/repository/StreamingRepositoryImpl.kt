@@ -105,7 +105,8 @@ class StreamingRepositoryImpl @Inject constructor(
         artworkUrl: String,
         cacheKey: String?,
         sourceUrl: String?,
-        startPositionMs: Long
+        startPositionMs: Long,
+        playWhenReady: Boolean
     ) {
         val metadata = MediaMetadata.Builder()
             .setTitle(title.takeIf { it.isNotBlank() })
@@ -133,7 +134,7 @@ class StreamingRepositoryImpl @Inject constructor(
         }
         player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         player.prepare()
-        player.play()
+        player.playWhenReady = playWhenReady
     }
 
     override fun recover(): Boolean {
@@ -184,6 +185,7 @@ class StreamingRepositoryImpl @Inject constructor(
     override fun resume() {
         // A tap on play after a failed load should retry, not sit silently in the error state.
         if (player.playbackState == Player.STATE_IDLE && player.currentMediaItem != null) player.prepare()
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
         player.play()
     }
     override fun stop() = player.stop()
@@ -200,6 +202,9 @@ class StreamingRepositoryImpl @Inject constructor(
     }
 
     override fun isPlaying(): Boolean = player.isPlaying
+    override fun isPlayRequested(): Boolean =
+        player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+    override fun playWhenReady(): Boolean = player.playWhenReady
     override fun currentPosition(): Long = player.currentPosition.coerceAtLeast(0L)
     override fun duration(): Long = if (player.duration > 0) player.duration else 0L
 

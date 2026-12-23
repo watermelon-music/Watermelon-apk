@@ -13,7 +13,9 @@ interface StreamingRepository {
         artworkUrl: String = "",
         cacheKey: String? = null,
         sourceUrl: String? = null,
-        startPositionMs: Long = 0L
+        startPositionMs: Long = 0L,
+        /** false = load it but stay paused (the user paused while it was loading). */
+        playWhenReady: Boolean = true
     )
 
     /**
@@ -46,6 +48,10 @@ interface StreamingRepository {
     fun seekTo(positionMs: Long)
     fun setVolume(volume: Float)
     fun isPlaying(): Boolean
+    /** Playing, or buffering and about to: "pause" is what the user would want next. */
+    fun isPlayRequested(): Boolean
+    /** The engine's own play/pause switch, whatever state the song is in (also after an error). */
+    fun playWhenReady(): Boolean
     fun currentPosition(): Long
     fun duration(): Long
     fun addListener(callback: Callback)

@@ -353,23 +353,13 @@ fun PlayerScreen(
                     if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs.toFloat() else 0f
                 }
                 val displayProgress = localProgress ?: currentProgress
-                var seekJob by remember { mutableStateOf<Job?>(null) }
 
                 Slider(
                     value = displayProgress.coerceIn(0f, 1f),
-                    onValueChange = {
-                        val progress = it.coerceIn(0f, 1f)
-                        localProgress = progress
-                        seekJob?.cancel()
-                        seekJob = scope.launch {
-                            delay(50)
-                            if (state.durationMs > 0) {
-                                viewModel.seekTo((progress * state.durationMs).toLong())
-                            }
-                        }
-                    },
+                    // Dragging only previews; letting go (or a tap) jumps there.
+                    onValueChange = { localProgress = it.coerceIn(0f, 1f) },
                     onValueChangeFinished = {
-                        seekJob?.cancel()
+                        localProgress?.let { if (state.durationMs > 0) viewModel.seekTo((it * state.durationMs).toLong()) }
                         localProgress = null
                     },
                     enabled = state.durationMs > 0 && !state.isRadioStream,

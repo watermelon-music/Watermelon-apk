@@ -73,9 +73,10 @@ fun AdBreakHost(
     }
 
     // Show the break between songs: when the track changes, or immediately if not playing.
-    LaunchedEffect(due, state.isPlaying, state.currentSongId) {
+    LaunchedEffect(due, state.isPlaying, state.isBuffering, state.currentSongId) {
         if (!due) return@LaunchedEffect
-        val betweenSongs = !state.isPlaying || state.currentSongId != songWhenDue
+        // Buffering is not "nothing playing": that would put the ad in the middle of a song.
+        val betweenSongs = (!state.isPlaying && !state.isBuffering) || state.currentSongId != songWhenDue
         if (!betweenSongs) return@LaunchedEffect
         due = false
         if (AdManager.isAdReady() && !AdFree.isActive()) showIntro = true else AdManager.onBreakDone()
@@ -89,7 +90,8 @@ fun AdBreakHost(
             },
             onStart = {
                 showIntro = false
-                val wasPlaying = state.isPlaying
+                // A song that is still loading counts: pause() holds it back until the video is over.
+                val wasPlaying = state.isPlaying || state.isBuffering
                 pauseMusic()
                 AdManager.showAd(
                     activity,
@@ -107,12 +109,16 @@ fun AdBreakHost(
 @Composable
 private fun AdBreakIntro(onSkip: () -> Unit, onStart: () -> Unit) {
     var secondsLeft by remember { mutableIntStateOf(INTRO_SECONDS) }
-    LaunchedEffect(Unit) {
-        while (secondsLeft > 0) {
-            delay(1000)
-            secondsLeft--
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        // Counts only on screen, so no video starts while the app is in the background.
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (secondsLeft > 0) {
+                delay(1000)
+                secondsLeft--
+                if (secondsLeft == 0) onStart()
+            }
         }
-        onStart()
     }
     Dialog(onDismissRequest = onSkip, properties = DialogProperties(dismissOnClickOutside = false)) {
         Card(

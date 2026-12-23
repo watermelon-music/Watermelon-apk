@@ -38,6 +38,7 @@ import com.watermelon.feature.auth.RegisterScreen
 import com.watermelon.feature.downloads.DownloadsScreen
 import com.watermelon.feature.home.HomeScreen
 import com.watermelon.feature.library.LibraryScreen
+import com.watermelon.feature.player.LyricsScreen
 import com.watermelon.feature.player.PlayerScreen
 import com.watermelon.feature.player.PlayerViewModel
 import com.watermelon.feature.player.QueueScreen
@@ -293,9 +294,16 @@ fun WatermelonNavHost(
                 },
                 onBackClick = { navController.popBackStack() },
                 onQueueClick = { navController.navigate(Routes.QUEUE) },
+                onLyricsClick = { navController.navigate(Routes.LYRICS) { launchSingleTop = true } },
                 onCreatePlaylist = { navController.navigate(Routes.CREATE_PLAYLIST) },
                 onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
                 rewardedAdUnitId = com.watermelon.app.ads.AdConfig.getRewardedInterstitialUnitId(),
+                viewModel = playerViewModel
+            )
+        }
+        composable(Routes.LYRICS) {
+            LyricsScreen(
+                onClose = { navController.popBackStack() },
                 viewModel = playerViewModel
             )
         }
@@ -394,7 +402,7 @@ private object NavMotion {
     private const val FADE = 180
     private val easing = androidx.compose.animation.core.FastOutSlowInEasing
     private val tabs = setOf(Routes.HOME, Routes.RADIO, Routes.SEARCH, Routes.LIBRARY)
-    private val sheets = setOf(Routes.PLAYER, Routes.QUEUE)
+    private val sheets = setOf(Routes.PLAYER, Routes.QUEUE, Routes.LYRICS)
 
     private fun base(route: String?) = route?.substringBefore("/")?.substringBefore("?")
     private fun isTab(route: String?) = base(route) in tabs

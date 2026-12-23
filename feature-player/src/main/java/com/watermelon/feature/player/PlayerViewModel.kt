@@ -64,7 +64,7 @@ data class PlayerUiState(
     val repeatMode: RepeatMode = RepeatMode.NONE,
     val currentSongId: String = "",
     val isFavorite: Boolean = false,
-    val lyrics: String? = null,
+    val lyrics: com.watermelon.domain.model.Lyrics? = null,
     val isLyricsLoading: Boolean = false,
     val isDownloading: Boolean = false,
     val downloadProgress: Float = 0f,

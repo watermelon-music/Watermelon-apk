@@ -15,6 +15,7 @@ object Routes {
     const val CREATE_PLAYLIST = "create_playlist"
     const val PLAYER = "player"
     const val QUEUE = "queue"
+    const val LYRICS = "lyrics"
     const val DOWNLOADS = "downloads"
     const val PROFILE = "profile"
     const val ARTIST = "artist/{channelUrl}"

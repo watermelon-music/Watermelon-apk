@@ -2,9 +2,18 @@ package com.watermelon.data.repository
 
 import com.watermelon.data.remote.lyrics.LrclibResult
 import com.watermelon.data.remote.lyrics.LyricsApi
+import com.watermelon.domain.model.LyricLine
+import com.watermelon.domain.model.Lyrics
+import com.watermelon.domain.model.LyricsScript
+import com.watermelon.domain.model.TimedLyrics
 import com.watermelon.domain.repository.LyricsRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
 
 @Singleton
 class LyricsRepositoryImpl @Inject constructor(
@@ -12,43 +21,87 @@ class LyricsRepositoryImpl @Inject constructor(
     private val languageSettings: com.watermelon.data.settings.LanguageSettings
 ) : LyricsRepository {
 
-    override suspend fun getLyrics(artist: String, title: String): Result<String> = runCatching {
+    override suspend fun getLyrics(artist: String, title: String): Result<Lyrics> = try {
+        Result.success(find(artist, title) ?: throw IllegalStateException("No lyrics found"))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    private suspend fun find(artist: String, title: String): Lyrics? {
         // YouTube titles look like "Kesariya - Brahmāstra | Ranbir Kapoor | Pritam | Arijit Singh | 4K"
         // and the uploader is often a label ("Sony Music India"); LRCLIB finds nothing for that.
         // Try cleaned (title, artist) guesses, most specific first, and only accept a result whose
         // track name matches the title we asked for.
         val guess = SongTitleCleaner.guess(artist, title)
-        val attempts = buildList<Pair<String, suspend () -> List<LrclibResult>>> {
-            for (t in guess.titles) for (a in guess.artists) add(t to { api.searchLyrics(trackName = t, artistName = a) })
-            for (t in guess.titles) add(t to { api.searchLyrics(trackName = t) })
-        }.take(MAX_ATTEMPTS)
-
-        for ((wantedTitle, attempt) in attempts) {
-            val results = runCatching { attempt() }.getOrDefault(emptyList())
-                .filter { SongTitleCleaner.sameTitle(it.trackName, wantedTitle) }
-            val texts = results.mapNotNull { r ->
-                r.plainLyrics?.takeIf { it.isNotBlank() } ?: r.syncedLyrics?.takeIf { it.isNotBlank() }?.let(::stripTimestamps)
-            }
-            if (texts.isNotEmpty()) {
-                return@runCatching when (languageSettings.lyricsScript.value) {
-                    // LRCLIB often has both a romanized and a native-script version: prefer the
-                    // romanized one, and convert the rest to English letters.
-                    com.watermelon.domain.model.LyricsScript.ENGLISH_LETTERS ->
-                        LyricsScriptPicker.toEnglishLetters(LyricsScriptPicker.preferLatin(texts)!!)
-                    com.watermelon.domain.model.LyricsScript.ORIGINAL ->
-                        texts.minBy { LyricsScriptPicker.latinShare(it) }
-                }
-            }
+        val withArtist = guess.titles.flatMap { t -> guess.artists.map { a -> t to a } }
+        var plainOnly: Lyrics? = null
+        var triesForTiming = 0
+        for ((t, a) in withArtist.take(MAX_ATTEMPTS)) {
+            if (plainOnly != null && ++triesForTiming > 2) break
+            val found = search(t, a) ?: continue
+            // Words without times are kept in case no other guess has timed ones.
+            if (found.timed.isNotEmpty()) return found
+            if (plainOnly == null) plainOnly = found
         }
-        throw IllegalStateException("No lyrics found")
+        if (plainOnly != null) return plainOnly
+        // The title alone can be another artist's song, so only when nothing else was found.
+        for (t in guess.titles.take((MAX_ATTEMPTS - withArtist.size).coerceAtLeast(0))) search(t, null)?.let { return it }
+        return null
     }
 
-    /** "[00:12.34] line" -> "line" for results that only have synced lyrics. */
-    private fun stripTimestamps(synced: String): String =
-        synced.lines().joinToString("\n") { it.replace(Regex("^\\[[0-9:.]+]\\s*"), "") }.trim()
+    private suspend fun search(title: String, artist: String?): Lyrics? {
+        val results = try {
+            api.searchLyrics(trackName = title, artistName = artist)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Lyrics search failed")
+            return null
+        }
+        // Reading and converting twenty versions is too much for the main thread.
+        return withContext(Dispatchers.Default) {
+            toLyrics(results.filter { SongTitleCleaner.sameTitle(it.trackName, title) }, languageSettings.lyricsScript.value)
+        }
+    }
+
+    internal fun toLyrics(results: List<LrclibResult>, script: LyricsScript): Lyrics? {
+        class Version(val durationMs: Long, val lines: List<LyricLine>, val plain: String)
+
+        val versions = results.mapNotNull { r ->
+            val lines = r.syncedLyrics?.takeIf { it.isNotBlank() }?.let(LrcParser::parse).orEmpty()
+            val plain = r.plainLyrics?.takeIf { it.isNotBlank() }
+                ?: lines.joinToString("\n") { it.text }.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            Version(((r.duration ?: 0.0) * 1000).toLong(), lines, plain)
+        }
+        if (versions.isEmpty()) return null
+
+        // LRCLIB often has both a romanized and a native-script version: prefer the one the user
+        // wants, and convert the rest to English letters if that is what they chose.
+        val english = script == LyricsScript.ENGLISH_LETTERS
+        fun written(text: String) = if (english) LyricsScriptPicker.toEnglishLetters(text) else text
+        val shares = versions.associateWith { LyricsScriptPicker.latinShare(it.plain) }
+        val best = if (english) shares.values.max() else shares.values.min()
+        val timed = versions.filter { it.lines.isNotEmpty() && it.durationMs > 0 }
+            .map { it to (abs(shares.getValue(it) - best) <= SAME_SCRIPT) }
+            .distinctBy { (v, preferred) -> v.durationMs / 1000 to preferred }
+            .map { (v, preferred) ->
+                val texts = written(v.lines.joinToString("\n") { it.text }).split("\n")
+                TimedLyrics(
+                    durationMs = v.durationMs,
+                    lines = if (texts.size == v.lines.size) v.lines.mapIndexed { i, l -> l.copy(text = texts[i]) } else v.lines,
+                    preferred = preferred
+                )
+            }
+        return Lyrics(text = written(versions.first { shares.getValue(it) == best }.plain), timed = timed)
+    }
 
     private companion object {
         const val MAX_ATTEMPTS = 8
+        /** Versions whose share of Latin letters differs less than this are in the same script. */
+        const val SAME_SCRIPT = 0.2
     }
 }
 

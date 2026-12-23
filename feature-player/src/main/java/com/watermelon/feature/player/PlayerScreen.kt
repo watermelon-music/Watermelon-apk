@@ -47,12 +47,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,6 +70,7 @@ import com.watermelon.core.designsystem.theme.WatermelonRedDark
 fun PlayerScreen(
     onBackClick: () -> Unit,
     onQueueClick: () -> Unit = {},
+    onLyricsClick: () -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
     onArtistClick: (com.watermelon.domain.model.Artist) -> Unit = {},
     onOpenDownloads: () -> Unit = {},
@@ -85,7 +84,6 @@ fun PlayerScreen(
     val haptic = LocalHapticFeedback.current
 
     val isPlaying = state.isPlaying
-    var localProgress by remember { mutableStateOf<Float?>(null) }
     val scope = rememberCoroutineScope()
 
 
@@ -112,17 +110,7 @@ fun PlayerScreen(
     }
 
     val context = LocalContext.current
-    DisposableEffect(isPlaying) {
-        val window = (context as? Activity)?.window
-        if (isPlaying) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
+    KeepScreenOn(isPlaying)
 
     // "Already downloaded": offer to open the saved song instead of downloading it again.
     val downloadNotice = state.downloadNotice
@@ -349,45 +337,7 @@ fun PlayerScreen(
                 Spacer(modifier = Modifier.height(if (landscape) 16.dp else 28.dp))
 
                 // Seekbar with custom thin tracking
-                val currentProgress = remember(state.positionMs, state.durationMs) {
-                    if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs.toFloat() else 0f
-                }
-                val displayProgress = localProgress ?: currentProgress
-
-                Slider(
-                    value = displayProgress.coerceIn(0f, 1f),
-                    // Dragging only previews; letting go (or a tap) jumps there.
-                    onValueChange = { localProgress = it.coerceIn(0f, 1f) },
-                    onValueChangeFinished = {
-                        localProgress?.let { if (state.durationMs > 0) viewModel.seekTo((it * state.durationMs).toLong()) }
-                        localProgress = null
-                    },
-                    enabled = state.durationMs > 0 && !state.isRadioStream,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = WatermelonRed,
-                        inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
-                    )
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        formatDuration(if (localProgress != null) (localProgress!! * state.durationMs).toLong() else state.positionMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        formatDuration(state.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                PlayerSeekBar(state, onSeek = viewModel::seekTo)
 
                 Spacer(modifier = Modifier.height(if (landscape) 12.dp else 24.dp))
 
@@ -577,29 +527,9 @@ fun PlayerScreen(
                 if (state.isLyricsLoading) {
                     Spacer(modifier = Modifier.height(20.dp))
                     CircularProgressIndicator(modifier = Modifier.size(28.dp), color = WatermelonRed, strokeWidth = 2.dp)
-                } else if (!lyrics.isNullOrBlank()) {
+                } else if (lyrics != null) {
                     Spacer(modifier = Modifier.height(20.dp))
-                    OutlinedCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 260.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-                        colors = CardDefaults.outlinedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
-                        )
-                    ) {
-                        val lyricsScroll = rememberScrollState()
-                        Column(
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .verticalScroll(lyricsScroll)
-                        ) {
-                            Text("Lyrics", style = MaterialTheme.typography.titleMedium, color = WatermelonRed)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(text = lyrics, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
+                    LyricsCard(state = state, lyrics = lyrics, onOpen = onLyricsClick)
                 }
 
                 state.artist?.let { artist ->
@@ -820,6 +750,51 @@ private fun compactCount(n: Long): String = when {
     n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
     n >= 1_000 -> "%.0fK".format(n / 1_000.0)
     else -> n.toString()
+}
+
+/** Progress bar with times. Dragging only previews; letting go (or a tap) jumps there. */
+@Composable
+internal fun PlayerSeekBar(state: PlayerUiState, onSeek: (Long) -> Unit) {
+    var localProgress by remember(state.currentSongId) { mutableStateOf<Float?>(null) }
+    val currentProgress = remember(state.positionMs, state.durationMs) {
+        if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs.toFloat() else 0f
+    }
+    val displayProgress = localProgress ?: currentProgress
+
+    Slider(
+        value = displayProgress.coerceIn(0f, 1f),
+        // Dragging only previews; letting go (or a tap) jumps there.
+        onValueChange = { localProgress = it.coerceIn(0f, 1f) },
+        onValueChangeFinished = {
+            localProgress?.let { if (state.durationMs > 0) onSeek((it * state.durationMs).toLong()) }
+            localProgress = null
+        },
+        enabled = state.durationMs > 0 && !state.isRadioStream,
+        modifier = Modifier.fillMaxWidth(),
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = WatermelonRed,
+            inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
+        )
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            formatDuration(if (localProgress != null) (localProgress!! * state.durationMs).toLong() else state.positionMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            formatDuration(state.durationMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 
 @Composable

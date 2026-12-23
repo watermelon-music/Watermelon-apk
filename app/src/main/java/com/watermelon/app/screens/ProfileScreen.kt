@@ -110,24 +110,32 @@ fun ProfileScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     if (showDeleteDialog) {
+        val deletion by viewModel.deleteState.collectAsState()
+        val closeDialog = { if (!deletion.isDeleting) { showDeleteDialog = false; viewModel.clearDeleteError() } }
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = closeDialog,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Delete Account", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you absolutely sure you want to delete your account? This action is permanent and cannot be undone.") },
+            text = {
+                Column {
+                    Text("Are you absolutely sure you want to delete your account? This action is permanent and cannot be undone.")
+                    deletion.error?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp))
+                    }
+                }
+            },
             confirmButton = {
                 Button(
-                    onClick = {
-                        showDeleteDialog = false
-                        viewModel.deleteAccount()
-                        onLogout()
-                    },
+                    onClick = { viewModel.deleteAccount() },
+                    enabled = !deletion.isDeleting,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Delete", color = Color.White)
+                    if (deletion.isDeleting) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text("Delete", color = Color.White)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
+                TextButton(onClick = closeDialog, enabled = !deletion.isDeleting) {
                     Text("Cancel")
                 }
             }

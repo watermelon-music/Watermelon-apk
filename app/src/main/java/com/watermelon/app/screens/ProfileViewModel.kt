@@ -43,11 +43,11 @@ class ProfileViewModel @Inject constructor(
     val isLoggedOut: StateFlow<Boolean> = _isLoggedOut.asStateFlow()
 
     init {
-        refresh()
+        loadUser()
     }
 
+    /** The user updates by itself; only the statistics have to be asked for. */
     fun refresh() {
-        loadUser()
         loadProfileStats()
     }
 
@@ -55,7 +55,7 @@ class ProfileViewModel @Inject constructor(
         authRepository.getCurrentUser()
             .onEach { user ->
                 _user.value = user
-                _isPremium.value = user?.plan?.name == "PREMIUM"
+                _isPremium.value = user?.plan != null && user.plan != com.watermelon.domain.model.SubscriptionPlan.FREE
                 // Pre-populate edit state whenever user data loads
                 if (_editState.value.displayName.isBlank()) {
                     _editState.update {
@@ -78,7 +78,8 @@ class ProfileViewModel @Inject constructor(
             result.onSuccess { _profileStats.value = it }
                 .onFailure {
                     Timber.e(it, "Profile stats fetch failed")
-                    _profileStats.value = ProfileStats()
+                    // Keep the numbers already shown.
+                    if (_profileStats.value == null) _profileStats.value = ProfileStats()
                 }
             _isLoading.value = false
         }
@@ -126,16 +127,18 @@ class ProfileViewModel @Inject constructor(
     }
 
     fun saveProfile(onSaved: () -> Unit = {}) {
+        if (_editState.value.isSaving) return
         viewModelScope.launch {
             _editState.update { it.copy(isSaving = true, error = null) }
             val state = _editState.value
             var error: String? = null
 
-            if (state.displayName.isNotBlank()) {
+            // Only what changed: saving a photo must not fail because of an untouched username.
+            if (state.displayName.isNotBlank() && state.displayName.trim() != _user.value?.displayName) {
                 authRepository.updateDisplayName(state.displayName.trim())
                     .onFailure { error = "Failed to update display name" }
             }
-            if (state.username.isNotBlank()) {
+            if (state.username.isNotBlank() && state.username.trim() != _user.value?.username) {
                 authRepository.updateUsername(state.username.trim())
                     .onFailure { error = "Failed to update username" }
             }
@@ -186,12 +189,24 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    /** Null when nothing is being deleted. */
+    data class DeleteState(val isDeleting: Boolean = false, val error: String? = null)
+
+    private val _deleteState = MutableStateFlow(DeleteState())
+    val deleteState: StateFlow<DeleteState> = _deleteState.asStateFlow()
+
+    /** Leaves the account only once the server confirmed the deletion. */
     fun deleteAccount() {
+        if (_deleteState.value.isDeleting) return
+        _deleteState.value = DeleteState(isDeleting = true)
         viewModelScope.launch {
             authRepository.deleteAccount()
-            _isLoggedOut.value = true
+                .onSuccess { _isLoggedOut.value = true }
+                .onFailure { _deleteState.value = DeleteState(error = it.message?.takeIf(String::isNotBlank) ?: "Couldn't delete the account. Try again.") }
         }
     }
+
+    fun clearDeleteError() { _deleteState.value = DeleteState() }
 
     fun calculateLevelProgress(xpTotal: Long, level: Int): Float {
         val currentLevelBase = if (level <= 1) 0L else (level.toLong() * level.toLong() * 100L)

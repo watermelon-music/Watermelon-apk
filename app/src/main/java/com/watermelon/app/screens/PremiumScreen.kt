@@ -284,7 +284,7 @@ private fun SubscriptionPlansContent(
 
         // Yearly Plan (Primary)
         YearlyPlanCard(isLoading) {
-            viewModel.createOrder("yearly", 199) { orderId ->
+            viewModel.createOrder("yearly") { orderId ->
                 onStartCheckout(orderId, 199, "Yearly Plan")
             }
         }
@@ -293,7 +293,7 @@ private fun SubscriptionPlansContent(
 
         // Monthly Plan
         MonthlyPlanCard(isLoading) {
-            viewModel.createOrder("monthly", 29) { orderId ->
+            viewModel.createOrder("monthly") { orderId ->
                 onStartCheckout(orderId, 29, "Monthly Plan")
             }
         }

@@ -23,6 +23,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -53,6 +54,8 @@ class AutoplayRepositoryImpl @Inject constructor(
     // Internal recommendation cache. Songs are popped FIFO.
     private val recommendationCache = ArrayDeque<Song>()
     private var lastCurrentSongId: String? = null
+    /** Guards the two above: songs change while an earlier lookup may still be running. */
+    private val cacheMutex = kotlinx.coroutines.sync.Mutex()
 
     override fun isAutoplayEnabled(): Boolean = prefs.getBoolean(KEY_AUTOPLAY, true)
 
@@ -62,13 +65,6 @@ class AutoplayRepositoryImpl @Inject constructor(
 
     override suspend fun findNextSong(currentSong: Song, excludeIds: Set<String>): Song? {
         if (!isAutoplayEnabled()) return null
-
-        // If the current song changed, invalidate cache so we get fresh recommendations
-        if (lastCurrentSongId != null && lastCurrentSongId != currentSong.id) {
-            recommendationCache.clear()
-            recommendationEngine.invalidateCache()
-        }
-        lastCurrentSongId = currentSong.id
 
         // Filter out anything already in the player queue or recently played
         val recentHistory = playHistoryDao.getRecent().firstOrNull() ?: emptyList()
@@ -81,6 +77,14 @@ class AutoplayRepositoryImpl @Inject constructor(
         fun Song.isMusic() = com.watermelon.domain.importer.MusicFilter.isMusic(title, durationMs)
         trackInsights.cached(currentSong.id)?.upNext?.firstOrNull { it.id !in excludeSet && it.isMusic() }?.let { return it }
         dailyMixRepository.pickNext(currentSong, excludeSet)?.takeIf { it.isMusic() }?.let { return it }
+
+        return cacheMutex.withLock { pickFromCache(currentSong, excludeSet) }
+    }
+
+    private suspend fun pickFromCache(currentSong: Song, excludeSet: Set<String>): Song? {
+        // Suggestions made for another song don't fit this one.
+        if (lastCurrentSongId != currentSong.id) recommendationCache.clear()
+        lastCurrentSongId = currentSong.id
 
         // Refill cache if running low
         if (recommendationCache.size < REFILL_THRESHOLD) {
@@ -95,7 +99,7 @@ class AutoplayRepositoryImpl @Inject constructor(
         // Pop the best available candidate that is not excluded
         while (recommendationCache.isNotEmpty()) {
             val candidate = recommendationCache.removeFirst()
-            if (candidate.id !in excludeSet && candidate.isMusic()) {
+            if (candidate.id !in excludeSet && com.watermelon.domain.importer.MusicFilter.isMusic(candidate.title, candidate.durationMs)) {
                 return candidate
             }
         }
@@ -201,8 +205,7 @@ class AutoplayRepositoryImpl @Inject constructor(
         skipDao.clearAll()
         transitionDao.clearAll()
         songScoreDao.clearAll()
-        recommendationCache.clear()
-        recommendationEngine.invalidateCache()
+        cacheMutex.withLock { recommendationCache.clear() }
     }
 
     // ------------------------------------------------------------------

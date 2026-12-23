@@ -301,15 +301,16 @@ class MusicCatalogRepositoryImpl @Inject constructor(
             emit(cached.map { it.toSong() })
         }
 
+        val off = com.watermelon.domain.config.KillSwitchConfig.current.value
         val fresh = withContext(Dispatchers.IO) {
             runCatching { fetchSearchFromYouTube(query) }.getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?: runCatching { watermelonRepository.search(query) }.getOrNull()
                     ?.takeIf { it.isNotEmpty() }
-                ?: runCatching { jamendoRepository.searchTracks(query, limit = 20) }.getOrNull()
+                ?: (if (off.disableJamendo) null else runCatching { jamendoRepository.searchTracks(query, limit = 20) }.getOrNull())
                     ?.takeIf { it.isNotEmpty() }
                     ?.map { it.toSong() }
-                ?: runCatching { audiusRepository.searchTracks(query) }.getOrNull()
+                ?: (if (off.disableAudius) null else runCatching { audiusRepository.searchTracks(query) }.getOrNull())
                     ?.takeIf { it.isNotEmpty() }
                     ?.map { it.toSong() }
         }
@@ -394,6 +395,7 @@ class MusicCatalogRepositoryImpl @Inject constructor(
         runCatching { fetchSearchFromYouTube(query) }.getOrDefault(emptyList())
 
     private suspend fun fetchSearchFromYouTube(query: String): List<Song> = withContext(Dispatchers.IO) {
+        if (com.watermelon.domain.config.KillSwitchConfig.current.value.disableYouTube) return@withContext emptyList()
         extractorMutex.withLock {
             initializer.ensureInitialized()
             val queryHandler = youtube.getSearchQHFactory().fromQuery(

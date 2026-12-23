@@ -52,7 +52,6 @@ class RecommendationEngineImpl @Inject constructor(
 
     private val weights = Weights()
     private val random = Random(System.currentTimeMillis())
-    private var lastCurrentSongId: String? = null
 
     private fun isValidMusic(title: String, durationSec: Long = 0): Boolean {
         val lower = title.lowercase()
@@ -94,21 +93,11 @@ class RecommendationEngineImpl @Inject constructor(
         return true
     }
 
-    override fun invalidateCache() {
-        lastCurrentSongId = null
-    }
-
     override suspend fun generateQueue(
         currentSong: Song,
         excludeIds: Set<String>,
         count: Int
     ): List<Song> {
-        // Invalidate if current song changed
-        if (lastCurrentSongId != null && lastCurrentSongId != currentSong.id) {
-            invalidateCache()
-        }
-        lastCurrentSongId = currentSong.id
-
         val excludeSet = excludeIds + currentSong.id
 
         // 1. Fetch candidates from multiple sources in parallel

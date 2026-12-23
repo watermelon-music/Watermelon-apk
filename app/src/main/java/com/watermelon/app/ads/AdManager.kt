@@ -3,6 +3,7 @@ package com.watermelon.app.ads
 import android.content.Context
 import com.google.android.gms.ads.MobileAds
 import com.watermelon.domain.repository.AuthRepository
+import com.watermelon.feature.player.AdSound
 import com.watermelon.domain.model.SubscriptionPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,8 @@ object AdManager {
     var isPremium = false
         private set
 
+    private var initialized = false
+    private var isLoadingAd = false
     private var rewardedAd: RewardedInterstitialAd? = null
 
     private var usageMs = 0L
@@ -58,8 +61,11 @@ object AdManager {
 
     fun init(context: Context, authRepository: AuthRepository) {
         com.watermelon.core.designsystem.ads.AdFree.init(context)
+        // Once per app start: the activity can be created many times.
+        if (initialized) return
+        initialized = true
         MobileAds.initialize(context) {}
-        MobileAds.setAppMuted(true)
+        AdSound.release(this)
         Timber.d("AdManager: Mobile Ads SDK initialized and muted by default")
 
         CoroutineScope(Dispatchers.Main).launch {
@@ -77,21 +83,24 @@ object AdManager {
     }
 
     private fun loadAd(context: Context) {
-        if (isPremium) return
+        if (isPremium || isLoadingAd || rewardedAd != null) return
+        isLoadingAd = true
         // Break videos play with sound (AdMob applies the mute setting at load time); other
         // ads in the app go back to muted as soon as this one has loaded.
-        MobileAds.setAppMuted(false)
+        AdSound.hold(this)
         RewardedInterstitialAd.load(
-            context,
+            context.applicationContext,
             AdConfig.getRewardedInterstitialUnitId(),
             AdRequest.Builder().build(),
             object : RewardedInterstitialAdLoadCallback() {
                 override fun onAdLoaded(ad: RewardedInterstitialAd) {
-                    MobileAds.setAppMuted(true)
-                    rewardedAd = ad
+                    AdSound.release(this@AdManager)
+                    isLoadingAd = false
+                    rewardedAd = ad.takeUnless { isPremium }
                 }
                 override fun onAdFailedToLoad(error: LoadAdError) {
-                    MobileAds.setAppMuted(true)
+                    AdSound.release(this@AdManager)
+                    isLoadingAd = false
                     Timber.w("Ad break video failed to load: ${error.message}")
                     rewardedAd = null
                 }

@@ -114,8 +114,9 @@ fun AdFreeSheet(
     // Opted-in videos play with sound (AdMob applies this when an ad loads); other ads in the
     // app go back to muted once the sheet closes.
     androidx.compose.runtime.DisposableEffect(Unit) {
-        MobileAds.setAppMuted(false)
-        onDispose { MobileAds.setAppMuted(true) }
+        val owner = Any()
+        AdSound.hold(owner)
+        onDispose { AdSound.release(owner) }
     }
 
     // Load the next video whenever none is ready.

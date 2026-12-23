@@ -16,12 +16,11 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 
-enum class StudentVerificationStatus { IDLE, PENDING, APPROVED }
-
 @HiltViewModel
 class PremiumViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val paymentApi: PaymentApi
+    private val paymentApi: PaymentApi,
+    @dagger.hilt.android.qualifiers.ApplicationContext appContext: android.content.Context
 ) : ViewModel() {
 
     private val _isPremium = MutableStateFlow(false)
@@ -39,45 +38,41 @@ class PremiumViewModel @Inject constructor(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    private val _studentStatus = MutableStateFlow(StudentVerificationStatus.IDLE)
-    val studentStatus: StateFlow<StudentVerificationStatus> = _studentStatus.asStateFlow()
+    /** An order the user may have paid: kept until it's settled, even if the app is closed meanwhile. */
+    private val prefs = appContext.getSharedPreferences("pending_payment", android.content.Context.MODE_PRIVATE)
 
-    private var _pendingPlan: String = ""
-    val pendingPlan: String get() = _pendingPlan
+    private fun setPendingOrder(orderId: String?, userId: String?) {
+        prefs.edit().apply { if (orderId == null) clear() else putString("order", orderId).putString("user", userId) }.apply()
+        _pendingOrderId.value = orderId
+    }
 
     init {
         viewModelScope.launch {
             authRepository.getCurrentUser().collect { user ->
                 _isPremium.value = user?.plan != null && user.plan != com.watermelon.domain.model.SubscriptionPlan.FREE
                 _planExpiresAt.value = user?.planExpiresAt
+                // Only for the account that made the order.
+                if (user != null) _pendingOrderId.value = prefs.getString("order", null).takeIf { prefs.getString("user", null) == user.id }
             }
         }
     }
 
-    fun createOrder(plan: String, amount: Int, onOrderCreated: (String) -> Unit) {
-        _pendingPlan = plan
+    fun createOrder(plan: String, onOrderCreated: (String) -> Unit) {
+        if (_isLoading.value) return
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
-                val userId = authRepository.getCurrentUserId() ?: "anonymous"
-                val email = authRepository.getCurrentUserEmail() ?: "user@watermelon.com"
-                
-                val request = BackendCreateOrderRequest(
-                    userId = userId,
-                    email = email,
-                    phone = "9999999999",
-                    name = "User",
-                    amount = amount,
-                    plan = plan
-                )
-
-                val response = paymentApi.createOrder(request)
-                
-                Timber.d("Backend API: Order Response Received: $response")
+                val userId = authRepository.getCurrentUserId()
+                val token = authRepository.getCurrentAccessToken()
+                if (userId == null || token == null) {
+                    _error.value = "Sign in again to buy Premium."
+                    return@launch
+                }
+                val response = paymentApi.createOrder("Bearer $token", BackendCreateOrderRequest(plan))
                 
                 if (response.success && response.paymentLink != null && response.orderId != null) {
                     Timber.d("Backend API: Successfully created order: ${response.orderId}")
-                    _pendingOrderId.value = response.orderId
+                    setPendingOrder(response.orderId, userId)
                     withContext(Dispatchers.Main) {
                         onOrderCreated(response.paymentLink!!)
                     }
@@ -99,26 +94,19 @@ class PremiumViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
-                val userId = authRepository.getCurrentUserId() ?: return@launch
-                val planName = when (_pendingPlan) {
-                    "yearly" -> "PREMIUM_INDIVIDUAL"
-                    else -> "PREMIUM_INDIVIDUAL"
+                val token = authRepository.getCurrentAccessToken()
+                if (token == null) {
+                    _error.value = "Sign in again, then check your payment here."
+                    return@launch
                 }
-                
-                val response = paymentApi.verifyPayment(
-                    BackendVerifyPaymentRequest(
-                        orderId = orderId,
-                        userId = userId,
-                        plan = planName
-                    )
-                )
+                val response = paymentApi.verifyPayment("Bearer $token", BackendVerifyPaymentRequest(orderId))
                 
                 if (response.success) {
                     // Refresh the user profile from Supabase to grab the new plan and expiry date
                     authRepository.refreshUser()
                     _isPremium.value = true
                     _error.value = null
-                    _pendingOrderId.value = null
+                    setPendingOrder(null, null)
                 } else {
                     _error.value = "We couldn't confirm your payment. Message: ${response.message}"
                 }
@@ -133,14 +121,6 @@ class PremiumViewModel @Inject constructor(
 
     fun onPaymentError(code: Int, message: String) {
         _error.value = "Payment was cancelled or declined. Please try again."
-    }
-
-    fun submitStudentVerification(email: String) {
-        viewModelScope.launch {
-            _studentStatus.value = StudentVerificationStatus.PENDING
-            _error.value = null
-            Timber.d("Student verification submitted: $email")
-        }
     }
 
     fun clearError() {

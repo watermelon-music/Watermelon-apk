@@ -95,7 +95,10 @@ class NewPipeUrlExtractorImpl @Inject constructor(
 
     override suspend fun extractAudioUrl(sourceUrl: String): Result<String> = withContext(Dispatchers.IO) {
         initializer.ensureInitialized()
+        val youTubeOff = com.watermelon.domain.config.KillSwitchConfig.current.value.disableYouTube
+        val offMessage = "Songs from YouTube are paused right now. Downloads and radio still work."
         if (sourceUrl.startsWith(PlaylistLinks.YT_SEARCH_PREFIX)) {
+            if (youTubeOff) return@withContext Result.failure(IllegalStateException(offMessage))
             val videoUrl = runCatching { resolveSearch(sourceUrl.removePrefix(PlaylistLinks.YT_SEARCH_PREFIX)) }
                 .getOrElse { return@withContext Result.failure(it) }
             return@withContext extractAudioUrl(videoUrl)
@@ -111,6 +114,7 @@ class NewPipeUrlExtractorImpl @Inject constructor(
         ) {
             return@withContext Result.success(sourceUrl)
         }
+        if (youTubeOff) return@withContext Result.failure(IllegalStateException(offMessage))
 
         val videoId = extractVideoId(sourceUrl)
             ?: return@withContext Result.failure(

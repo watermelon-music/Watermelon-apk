@@ -59,50 +59,7 @@ object AppUpdater {
         }
     }
 
-    suspend fun checkForUpdate(currentVersion: String): UpdateInfo? = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
-        try {
-            val url = URL(RELEASES_API)
-            connection = url.openConnection() as HttpURLConnection
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36")
-
-            val responseCode = connection.responseCode
-            Timber.i("Watermelon API releases check: HTTP $responseCode")
-            if (responseCode == 200) {
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                val jsonArray = org.json.JSONArray(response)
-                if (jsonArray.length() == 0) return@withContext null
-                val json = jsonArray.getJSONObject(0)
-                
-                val tagName = json.getString("tag_name")
-                val body = json.optString("body", "")
-
-                val assets = json.getJSONArray("assets")
-                var downloadUrl = ""
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    val name = asset.getString("name")
-                    if (name.endsWith(".apk")) {
-                        downloadUrl = asset.getString("browser_download_url")
-                        break
-                    }
-                }
-
-                if (downloadUrl.isNotEmpty() && isNewerVersion(currentVersion, tagName)) {
-                    return@withContext UpdateInfo(tagName, body, downloadUrl)
-                }
-            }
-        } catch (e: Exception) {
-            Timber.e(e, "Check for update failed")
-        } finally {
-            connection?.disconnect()
-        }
-        return@withContext null
-    }
+    suspend fun checkForUpdate(currentVersion: String): UpdateInfo? = checkForUpdateResult(currentVersion).getOrNull()
 
     private fun isNewerVersion(current: String, latest: String): Boolean {
         val cleanCurrent = current.trim().removePrefix("v").removePrefix("V")
@@ -121,14 +78,21 @@ object AppUpdater {
         return false
     }
 
+    /** The release's APK, downloaded or already here from last time; null if it couldn't be downloaded. */
     suspend fun downloadApk(
         context: Context,
-        downloadUrl: String,
+        info: UpdateInfo,
         onProgress: (Int) -> Unit
     ): File? = withContext(Dispatchers.IO) {
+        // Named after its version, so an older download is never installed as the new release.
+        val apkFile = File(context.cacheDir, "update-${info.version.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk")
+        val partFile = File(context.cacheDir, "${apkFile.name}.part")
+        context.cacheDir.listFiles { f -> f.name.startsWith("update") && ".apk" in f.name && f != apkFile }?.forEach { it.delete() }
+        if (apkFile.exists()) return@withContext apkFile
+
         var connection: HttpURLConnection? = null
         try {
-            var urlString = downloadUrl
+            var urlString = info.downloadUrl
             var redirectCount = 0
             val maxRedirects = 5
 
@@ -153,15 +117,10 @@ object AppUpdater {
                 }
 
                 if (responseCode == HttpURLConnection.HTTP_OK) {
-                    val contentLength = connection.contentLength
-                    val cacheDir = context.cacheDir
-                    val apkFile = File(cacheDir, "update.apk")
-                    if (apkFile.exists()) {
-                        apkFile.delete()
-                    }
+                    val contentLength = connection.contentLengthLong
 
                     val input = BufferedInputStream(connection.inputStream)
-                    val output = FileOutputStream(apkFile)
+                    val output = FileOutputStream(partFile)
                     val data = ByteArray(8192)
                     var total: Long = 0
                     var count = 0
@@ -180,7 +139,12 @@ object AppUpdater {
                     input.close()
 
                     if (!coroutineContext.isActive) {
-                        apkFile.delete()
+                        partFile.delete()
+                        return@withContext null
+                    }
+                    // Only a complete file gets the real name.
+                    if ((contentLength > 0 && total != contentLength) || !partFile.renameTo(apkFile)) {
+                        partFile.delete()
                         return@withContext null
                     }
 

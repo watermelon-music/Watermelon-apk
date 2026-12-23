@@ -18,7 +18,7 @@ import com.google.firebase.ktx.Firebase
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.ktx.remoteConfig
 import com.google.firebase.remoteconfig.ktx.remoteConfigSettings
-import com.watermelon.app.config.KillSwitchConfig
+import com.watermelon.domain.config.KillSwitchConfig
 import com.watermelon.data.work.DailyMixWorker
 import com.watermelon.domain.repository.DailyMixRepository
 import com.yausername.youtubedl_android.YoutubeDL
@@ -143,8 +143,7 @@ class WatermelonApplication : Application() {
                 "disable_youtube" to false,
                 "disable_audius" to false,
                 "disable_jamendo" to false,
-                "force_update" to false,
-                "free_max_playlists" to 3L
+                "force_update" to false
             )
         ).addOnCompleteListener {
             Timber.d("RemoteConfig defaults set")
@@ -155,13 +154,12 @@ class WatermelonApplication : Application() {
                     if (fetchTask.isSuccessful) {
                         remoteConfig.activate().addOnCompleteListener { actTask ->
                             if (actTask.isSuccessful) {
-                                KillSwitchConfig.update(
+                                KillSwitchConfig.report(KillSwitchConfig.Source.FIREBASE, KillSwitchConfig.Switches(
                                     disableYouTube = remoteConfig.getBoolean("disable_youtube"),
                                     disableAudius = remoteConfig.getBoolean("disable_audius"),
                                     disableJamendo = remoteConfig.getBoolean("disable_jamendo"),
-                                    forceUpdate = remoteConfig.getBoolean("force_update"),
-                                    freeMaxPlaylists = remoteConfig.getLong("free_max_playlists").toInt()
-                                )
+                                    forceUpdate = remoteConfig.getBoolean("force_update")
+                                ))
                                 Timber.i("Remote config activated")
                             }
                         }

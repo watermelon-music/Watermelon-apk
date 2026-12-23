@@ -37,11 +37,14 @@ import androidx.navigation.compose.rememberNavController
 import com.watermelon.app.navigation.BottomNavBar
 import com.watermelon.app.navigation.navigateToTab
 import com.watermelon.app.navigation.WatermelonNavHost
-import com.watermelon.app.config.KillSwitchConfig
+import com.watermelon.domain.config.KillSwitchConfig
+import com.watermelon.app.updater.UpdateController
 import com.watermelon.core.designsystem.theme.ThemeManager
 import com.watermelon.core.designsystem.theme.WatermelonTheme
 import com.watermelon.core.navigation.Routes
 import com.watermelon.feature.player.MiniPlayer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,7 +75,6 @@ import android.content.Context
 import android.media.RingtoneManager
 import android.media.AudioAttributes
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
@@ -94,6 +96,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var appInbox: com.watermelon.data.inbox.AppInbox
+
+    @Inject
+    lateinit var updates: UpdateController
 
     @Inject
     lateinit var cachedSongDao: com.watermelon.data.local.dao.CachedSongDao
@@ -141,7 +146,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        handlePaymentIntent(intent)
+        // Only a fresh start: after a rotation or from Recents the same intent comes again.
+        val freshIntent = savedInstanceState == null &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        if (freshIntent) handlePaymentIntent(intent)
 
         // Initialize AdManager (for home screen banner ads only — no pop-ups or playback interruption)
         AdManager.init(applicationContext, authRepository)
@@ -152,7 +160,6 @@ class MainActivity : ComponentActivity() {
 
         requestStoragePermission()
         checkBroadcasts()
-        checkRemoteConfig()
         
         // Subscribe to FCM topic for Telegram Bot Broadcasts
         com.google.firebase.messaging.FirebaseMessaging.getInstance().subscribeToTopic("all_users")
@@ -194,62 +201,24 @@ class MainActivity : ComponentActivity() {
         } else {
             Routes.LOGIN
         }
-        routeIntent(intent)
+        if (freshIntent) routeIntent(intent)
+
+        // On launch and every return to the app.
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                updates.checkIfDue()
+                checkRemoteConfig()
+            }
+        }
 
         setContent {
             val context = LocalContext.current
             val mode = remember { ThemeManager.get(context) }
 
-            // Updater States
-            var updateInfo by remember { mutableStateOf<com.watermelon.app.updater.AppUpdater.UpdateInfo?>(null) }
-            var downloadProgress by remember { mutableStateOf<Int?>(null) }
-            var isDownloading by remember { mutableStateOf(false) }
-            var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
-            var showUpdateDialog by remember { mutableStateOf(false) }
+            val update by updates.state.collectAsStateWithLifecycle()
+            val updateDialogOpen by updates.dialogOpen.collectAsStateWithLifecycle()
+            val switches by KillSwitchConfig.current.collectAsStateWithLifecycle()
             var showPermissionDialog by remember { mutableStateOf(false) }
-            val updaterScope = rememberCoroutineScope()
-            var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-            /** Asks the server for a newer release. [manual] = the user tapped "Check for updates". */
-            suspend fun runUpdateCheck(manual: Boolean) {
-                appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.Checking)
-                val result = com.watermelon.app.updater.AppUpdater.checkForUpdateResult(BuildConfig.VERSION_NAME)
-                val info = result.getOrNull()
-                when {
-                    result.isFailure -> appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.Failed)
-                    info == null -> appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.UpToDate)
-                    else -> {
-                        appInbox.setCheckState(com.watermelon.data.inbox.AppInbox.CheckState.Available(info.version))
-                        val isNew = updateInfo?.version != info.version
-                        if (isNew) updateInfo = info
-                        if (isNew || manual) showUpdateDialog = true
-                        appInbox.setUpdate(com.watermelon.data.inbox.AppInbox.UpdateNotice(info.version, info.changelog))
-                        com.watermelon.app.updater.UpdateNotifier.notifyOnce(context, info)
-                    }
-                }
-            }
-
-            // Check on launch, again whenever the app comes back to the screen (at most every
-            // 30 minutes), and whenever Settings asks.
-            val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
-            LaunchedEffect(lifecycleOwner) {
-                var lastCheck = 0L
-                lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastCheck > 30 * 60_000L) {
-                        lastCheck = now
-                        runUpdateCheck(manual = false)
-                    }
-                }
-            }
-            LaunchedEffect(Unit) {
-                appInbox.checkRequests.collect { runUpdateCheck(manual = true) }
-            }
-
-            // The bell's "Update available" opens the same dialog.
-            LaunchedEffect(Unit) {
-                appInbox.openUpdate.collect { if (updateInfo != null) showUpdateDialog = true }
-            }
 
             /** Installs the downloaded update, asking for the "install unknown apps" permission first if needed. */
             fun installUpdate(apk: java.io.File) {
@@ -258,31 +227,6 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 com.watermelon.app.updater.AppUpdater.installApk(context, apk)
-            }
-
-            /** Downloads the update in the background; when done the pop-up returns with "Install now". */
-            fun downloadUpdate(info: com.watermelon.app.updater.AppUpdater.UpdateInfo) {
-                if (isDownloading || downloadedApk != null) return
-                isDownloading = true
-                downloadProgress = 0
-                downloadJob = updaterScope.launch {
-                    val apkFile = com.watermelon.app.updater.AppUpdater.downloadApk(context, info.downloadUrl) { progress ->
-                        downloadProgress = progress
-                    }
-                    isDownloading = false
-                    downloadProgress = null
-                    if (apkFile != null) {
-                        downloadedApk = apkFile
-                        showUpdateDialog = true
-                    } else {
-                        android.widget.Toast.makeText(context, "Update download failed. Tap Update to retry.", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
-            // Auto-download as soon as an update is known.
-            LaunchedEffect(updateInfo) {
-                updateInfo?.let { downloadUpdate(it) }
             }
 
             WatermelonTheme(themeMode = mode) {
@@ -294,14 +238,35 @@ class MainActivity : ComponentActivity() {
                     val activity = LocalContext.current as MainActivity
                     val playerViewModel = hiltViewModel<PlayerViewModel>(activity)
 
-                    LaunchedEffect(pendingShareImport) {
-                        if (pendingShareImport) {
+                    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+                    val currentRoute = currentBackStackEntry?.destination?.route
+
+                    // Links, shares and voice requests wait here until someone is signed in.
+                    val signedIn = currentRoute != null && currentRoute !in SIGNED_OUT_ROUTES
+
+                    // The login ended by itself (expired or removed): say so, instead of an app
+                    // that looks fine but can't save or load anything.
+                    LaunchedEffect(Unit) {
+                        activity.authRepository.isAuthenticated().collectLatest { ok ->
+                            if (ok) return@collectLatest
+                            // Signing out and deleting the account go to Login on their own.
+                            delay(3_000)
+                            val route = navController.currentDestination?.route ?: return@collectLatest
+                            if (route in SIGNED_OUT_ROUTES) return@collectLatest
+                            android.widget.Toast.makeText(activity, "Your login expired. Please sign in again.", android.widget.Toast.LENGTH_LONG).show()
+                            navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } }
+                        }
+                    }
+
+                    LaunchedEffect(pendingShareImport, signedIn) {
+                        if (pendingShareImport && signedIn) {
                             navController.navigate(Routes.LIBRARY) { launchSingleTop = true }
                             pendingShareImport = false
                         }
                     }
 
-                    LaunchedEffect(pendingAudioFile) {
+                    LaunchedEffect(pendingAudioFile, signedIn) {
+                        if (!signedIn) return@LaunchedEffect
                         // Clear the request only when done: changing the key would cancel this effect.
                         pendingAudioFile?.let { uri ->
                             val song = com.watermelon.app.media.OpenedAudioFile.toSong(activity, uri)
@@ -316,7 +281,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    LaunchedEffect(pendingVoiceQuery) {
+                    LaunchedEffect(pendingVoiceQuery, signedIn) {
+                        if (!signedIn) return@LaunchedEffect
                         val query = pendingVoiceQuery ?: return@LaunchedEffect
                         if (query.isEmpty()) {
                             // "Play music on Watermelon": carry on with what was playing.
@@ -336,15 +302,22 @@ class MainActivity : ComponentActivity() {
                         pendingVoiceQuery = null
                     }
 
-                    LaunchedEffect(pendingDeepLink) {
-                        pendingDeepLink?.let { uri ->
-                            handleDeepLink(navController, uri, activity.authRepository, this)
+                    LaunchedEffect(pendingDeepLink, signedIn) {
+                        val uri = pendingDeepLink ?: return@LaunchedEffect
+                        if (uri.scheme == "watermelon" && uri.host == "confirm") {
+                            // The email link: on to Home if it worked, otherwise sign in.
+                            if (!signedIn && currentRoute != null) {
+                                val verified = runCatching { activity.authRepository.isEmailVerified() }.getOrDefault(false)
+                                navController.navigate(if (verified) Routes.HOME else Routes.LOGIN) {
+                                    popUpTo(0) { inclusive = true }
+                                }
+                            }
+                            if (currentRoute != null) pendingDeepLink = null
+                        } else if (signedIn) {
+                            openLink(navController, uri)
                             pendingDeepLink = null
                         }
                     }
-
-                    val currentBackStackEntry by navController.currentBackStackEntryAsState()
-                    val currentRoute = currentBackStackEntry?.destination?.route
 
                     // Only the two fields the root needs. Collecting the whole player state here
                     // recomposed the entire app 4x/second while playing (position ticks every 250ms).
@@ -446,21 +419,19 @@ class MainActivity : ComponentActivity() {
                         }
 
                         // Update pop-up ("Later" only hides it; the download keeps going)
-                        val pendingUpdate = updateInfo
-                        if (showUpdateDialog && pendingUpdate != null) {
+                        val known = update as? UpdateController.State.Known
+                        if (known != null && (updateDialogOpen || switches.forceUpdate)) {
                             com.watermelon.app.updater.UpdateDialog(
-                                info = pendingUpdate,
+                                info = known.info,
                                 currentVersion = BuildConfig.VERSION_NAME,
-                                isDownloading = isDownloading,
-                                downloadProgress = downloadProgress,
-                                readyToInstall = downloadedApk != null,
-                                onUpdate = { downloadedApk?.let { installUpdate(it) } ?: downloadUpdate(pendingUpdate) },
-                                onCancelDownload = {
-                                    downloadJob?.cancel()
-                                    isDownloading = false
-                                    downloadProgress = null
+                                state = known,
+                                required = switches.forceUpdate,
+                                onUpdate = {
+                                    val apk = (known as? UpdateController.State.Ready)?.apk?.takeIf { it.exists() }
+                                    if (apk != null) installUpdate(apk) else updates.download()
                                 },
-                                onLater = { showUpdateDialog = false }
+                                onCancelDownload = updates::cancelDownload,
+                                onLater = updates::hide
                             )
                         }
 
@@ -493,6 +464,13 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                    }
+
+                    if (switches.maintenanceMode) {
+                        com.watermelon.app.screens.MaintenanceScreen(
+                            onRetry = { checkRemoteConfig() },
+                            onLeave = { activity.moveTaskToBack(true) }
+                        )
                     }
                 }
             }
@@ -528,13 +506,15 @@ class MainActivity : ComponentActivity() {
     /** "Share → Watermelon" from the YouTube / Spotify app opens the Library import dialog. */
     /** Sends each incoming intent to the right handler. */
     private fun routeIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.watermelon.app.updater.UpdateNotifier.EXTRA_SHOW_UPDATE, false) == true) updates.open()
         when {
             intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ->
                 pendingVoiceQuery = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty().trim()
             intent?.action == Intent.ACTION_VIEW && intent.isAudioFile() ->
                 pendingAudioFile = intent.data
             else -> {
-                pendingDeepLink = intent?.data
+                // Opening the app normally must not drop a link still waiting for sign-in.
+                intent?.data?.let { pendingDeepLink = it }
                 handleShareIntent(intent)
             }
         }
@@ -580,15 +560,15 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 val cfg = authRepository.checkRemoteConfig()
                 if (cfg != null) {
-                    withContext(Dispatchers.Main) {
-                        KillSwitchConfig.update(
+                    KillSwitchConfig.report(
+                        KillSwitchConfig.Source.SERVER,
+                        KillSwitchConfig.Switches(
                             disableYouTube = cfg.disableYouTube,
                             disableAudius = cfg.disableAudius,
                             disableJamendo = cfg.disableJamendo,
-                            freeMaxPlaylists = cfg.freeMaxPlaylists,
                             maintenanceMode = cfg.maintenanceMode
                         )
-                    }
+                    )
                 }
             }.onFailure { Timber.e(it, "Failed to check remote config") }
         }
@@ -606,12 +586,14 @@ class MainActivity : ComponentActivity() {
                         val maxId = newBroadcasts.maxOf { it.id }
                         prefs.edit().putLong("last_broadcast_id", maxId).commit()
 
+                        val installedAt = packageManager.getPackageInfo(packageName, 0).firstInstallTime
                         newBroadcasts.forEach { broadcast ->
+                            // Sent before this phone had the app: not news. (The bell still lists it.)
+                            val sentAt = runCatching { java.time.OffsetDateTime.parse(broadcast.createdAt).toInstant().toEpochMilli() }.getOrNull()
+                            if (sentAt != null && sentAt < installedAt) return@forEach
                             if (broadcast.message.startsWith("[REFRESH]")) {
                                 cachedSongDao.clearAll()
-                                withContext(Dispatchers.Main) {
-                                    recreate()
-                                }
+                                appInbox.requestHomeRefresh()
                             } else {
                                 withContext(Dispatchers.Main) {
                                     showBroadcastNotification(applicationContext, broadcast.id.toInt(), broadcast.message, broadcast.sender)
@@ -673,24 +655,16 @@ class MainActivity : ComponentActivity() {
 
 
 
-private fun handleDeepLink(
-    navController: androidx.navigation.NavHostController,
-    uri: android.net.Uri,
-    authRepository: com.watermelon.domain.repository.AuthRepository,
-    scope: kotlinx.coroutines.CoroutineScope
-) {
+/** Screens shown while nobody is signed in. */
+private val SIGNED_OUT_ROUTES = setOf(
+    Routes.SPLASH, Routes.ONBOARDING, Routes.LOGIN, Routes.REGISTER, Routes.FORGOT_PASSWORD, Routes.VERIFY_EMAIL
+)
+
+/** Opens a Blend or playlist link in the Library. */
+private fun openLink(navController: androidx.navigation.NavHostController, uri: android.net.Uri) {
     // Links to the configured Watermelon server (not a hard-coded host).
     val apiHost = android.net.Uri.parse(com.watermelon.data.BuildConfig.WATERMELON_API_URL).host
     when {
-        uri.scheme == "watermelon" && uri.host == "confirm" -> {
-            scope.launch {
-                val verified = runCatching { authRepository.isEmailVerified() }.getOrDefault(false)
-                val target = if (verified) Routes.HOME else Routes.LOGIN
-                navController.navigate(target) {
-                    popUpTo(0) { inclusive = true }
-                }
-            }
-        }
         // Blend invite: watermelon://blend/<userId> or https://…/blend/<userId>
         (uri.scheme == "watermelon" && uri.host == "blend") ||
             (uri.scheme == "https" && uri.host == apiHost && uri.path?.startsWith("/blend/") == true) -> {

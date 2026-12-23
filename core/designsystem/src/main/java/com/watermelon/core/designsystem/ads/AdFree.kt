@@ -76,7 +76,9 @@ object AdFree {
         expiryJob?.cancel()
         if (remaining > 0) {
             expiryJob = scope.launch {
-                delay(remaining)
+                // Short steps: one long delay stops counting while the phone sleeps, which left the
+                // pass "active" on screen after isActive() had ended.
+                while (isActive()) delay((value - System.currentTimeMillis()).coerceIn(1L, 15_000L))
                 _active.value = false
             }
         }

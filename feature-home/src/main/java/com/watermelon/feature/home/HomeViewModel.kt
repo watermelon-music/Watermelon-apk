@@ -46,6 +46,7 @@ class HomeViewModel @Inject constructor(
     private val dailyMixRepository: DailyMixRepository,
     private val languageSettings: com.watermelon.data.settings.LanguageSettings,
     private val artistTaste: com.watermelon.data.listening.ArtistTasteRepository,
+    private val appInbox: com.watermelon.data.inbox.AppInbox,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -76,6 +77,7 @@ class HomeViewModel @Inject constructor(
     private var languageJob: kotlinx.coroutines.Job? = null
 
     init {
+        viewModelScope.launch { appInbox.homeRefresh.collect { refresh() } }
         warmUpBackend()
         observeRecentlyPlayed()
         observeFavorites()

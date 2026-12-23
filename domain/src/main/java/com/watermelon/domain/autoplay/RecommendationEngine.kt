@@ -17,6 +17,4 @@ interface RecommendationEngine {
         count: Int = 20
     ): List<Song>
 
-    /** Force-invalidates any internal caches. */
-    fun invalidateCache()
 }

@@ -60,6 +60,12 @@ class AppInbox @Inject constructor(@ApplicationContext context: Context) {
 
     fun requestOpenUpdate() { _openUpdate.tryEmit(Unit) }
 
+    private val _homeRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** The developer asked every phone to reload Home (a "[REFRESH]" broadcast). */
+    val homeRefresh: SharedFlow<Unit> = _homeRefresh.asSharedFlow()
+
+    fun requestHomeRefresh() { _homeRefresh.tryEmit(Unit) }
+
     private val _hiddenUpdate = MutableStateFlow(prefs.getString(KEY_HIDDEN_UPDATE, null))
     /** Update version the user cleared from the bell (it comes back for the next version). */
     val hiddenUpdate: StateFlow<String?> = _hiddenUpdate.asStateFlow()

@@ -48,14 +48,14 @@ import com.watermelon.core.designsystem.theme.WatermelonSpacing
 fun UpdateDialog(
     info: AppUpdater.UpdateInfo,
     currentVersion: String,
-    isDownloading: Boolean,
-    downloadProgress: Int?,
-    readyToInstall: Boolean,
+    state: UpdateController.State.Known,
+    required: Boolean,
     onUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
     onLater: () -> Unit
 ) {
-    Dialog(onDismissRequest = onLater) {
+    // [required]: the developer needs everyone on this version, so there is no "Later".
+    Dialog(onDismissRequest = { if (!required) onLater() }) {
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -93,7 +93,7 @@ fun UpdateDialog(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            "Update available",
+                            if (required) "Update needed" else "Update available",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )
@@ -134,8 +134,16 @@ fun UpdateDialog(
                     Spacer(Modifier.height(WatermelonSpacing.lg))
                 }
 
-                if (isDownloading) {
-                    val pct = downloadProgress ?: 0
+                if (required) {
+                    Text("This version no longer works. Please update to keep listening.", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(WatermelonSpacing.md))
+                }
+                if (state is UpdateController.State.Failed) {
+                    Text("The download didn't finish. Check your connection and try again.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(WatermelonSpacing.md))
+                }
+                if (state is UpdateController.State.Downloading) {
+                    val pct = state.percent
                     Text("Downloading in the background… $pct%", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(WatermelonSpacing.sm))
                     LinearProgressIndicator(
@@ -144,7 +152,7 @@ fun UpdateDialog(
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
                     )
                     Spacer(Modifier.height(WatermelonSpacing.md))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!required) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(onClick = onCancelDownload, modifier = Modifier.weight(1f).height(48.dp)) { Text("Cancel") }
                         Button(
                             onClick = onLater,
@@ -154,12 +162,18 @@ fun UpdateDialog(
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(onClick = onLater, modifier = Modifier.weight(1f).height(48.dp)) { Text("Later") }
+                        if (!required) OutlinedButton(onClick = onLater, modifier = Modifier.weight(1f).height(48.dp)) { Text("Later") }
                         Button(
                             onClick = onUpdate,
                             colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed),
                             modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text(if (readyToInstall) "Install now" else "Update now") }
+                        ) { Text(
+                            when (state) {
+                                is UpdateController.State.Ready -> "Install now"
+                                is UpdateController.State.Failed -> "Try again"
+                                else -> "Update now"
+                            }
+                        ) }
                     }
                 }
             }

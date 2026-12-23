@@ -44,7 +44,10 @@ class AuthRepositoryImpl @Inject constructor(
     // Provider: the guard reaches repositories that themselves use AuthRepository.
     private val accountGuard: javax.inject.Provider<com.watermelon.data.session.AccountDataGuard>,
     private val listening: javax.inject.Provider<com.watermelon.data.listening.ListeningRepository>,
-    private val librarySync: javax.inject.Provider<com.watermelon.data.cloud.LibrarySync>
+    private val librarySync: javax.inject.Provider<com.watermelon.data.cloud.LibrarySync>,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags,
+    private val cloudProfile: com.watermelon.data.cloud.CloudProfile,
+    private val cloudCatalog: com.watermelon.data.cloud.CloudCatalog
 ) : AuthRepository {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -224,52 +227,59 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateDisplayName(name: String): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        client.postgrest.from("profiles").update({
-            set("display_name", name)
-        }) {
-            filter { eq("id", uid) }
-        }
-        refreshTrigger.emit(Unit)
-        Unit
-    }
-
-    override suspend fun updateUserPlan(plan: String): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        client.postgrest.from("profiles").update({
-            set("plan", plan)
-        }) {
-            filter { eq("id", uid) }
-        }
-        prefs.edit().putString(KEY_PLAN, plan).apply()
-        refreshTrigger.emit(Unit)
-        Unit
+        saveProfileField("display_name", name)
     }
 
     override suspend fun updateUsername(name: String): Result<Unit> = runCatching {
-        val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        client.postgrest.from("profiles").update({
-            set("username", name)
-        }) {
-            filter { eq("id", uid) }
-        }
-        refreshTrigger.emit(Unit)
-        Unit
+        saveProfileField("username", name)
     }
 
     override suspend fun updateAvatar(url: String): Result<Unit> = runCatching {
+        saveProfileField("avatar_url", url)
+    }
+
+    /** Saves one profile field where the profile lives. */
+    private suspend fun saveProfileField(field: String, value: String) {
         val uid = getCurrentUserId() ?: throw IllegalStateException("Not logged in")
-        client.postgrest.from("profiles").update({
-            set("avatar_url", url)
-        }) {
-            filter { eq("id", uid) }
+        if (cloudFlags.profileOnCloud()) {
+            try {
+                cloudProfile.set(field, value)
+            } catch (e: com.watermelon.data.cloud.CloudHttpException) {
+                throw IllegalStateException(e.message, e) // the reason, e.g. "That username is already taken"
+            }
+            copyToSupabase(uid, field, value)
+        } else {
+            updateSupabaseProfile(uid, field, value)
         }
         refreshTrigger.emit(Unit)
-        Unit
+    }
+
+    /** Friends on older versions still read names and photos from Supabase. */
+    private suspend fun copyToSupabase(uid: String, field: String, value: String) {
+        if (!cloudFlags.supabaseWrites()) return
+        runCatching { updateSupabaseProfile(uid, field, value) }.onFailure { Timber.w(it, "Supabase copy of $field failed") }
+    }
+
+    private suspend fun updateSupabaseProfile(uid: String, field: String, value: String) {
+        client.postgrest.from("profiles").update({ set(field, value) }) { filter { eq("id", uid) } }
     }
 
     override suspend fun uploadAvatar(jpeg: ByteArray): Result<String> = runCatching {
         val uid = getCurrentUserId() ?: throw IllegalStateException("Sign in first")
+        if (cloudFlags.profileOnCloud()) {
+            val url = try {
+                cloudProfile.uploadPhoto(jpeg)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Timber.w(e, "Photo upload failed")
+                throw IllegalStateException(
+                    (e as? com.watermelon.data.cloud.CloudHttpException)?.message ?: "Couldn't upload the photo. Check your connection and try again."
+                )
+            }
+            copyToSupabase(uid, "avatar_url", url)
+            refreshTrigger.emit(Unit)
+            return@runCatching url
+        }
         val path = "$uid/avatar.jpg"
         val bucket = client.storage.from("avatars")
         try {
@@ -401,7 +411,12 @@ class AuthRepositoryImpl @Inject constructor(
     /** The profile row: success(null) = there is none; failure = it couldn't be loaded. */
     private suspend fun fetchProfile(userId: String): Result<ProfileRow?> = try {
         Result.success(
-            client.postgrest.from("profiles")
+            if (cloudFlags.profileOnCloud()) cloudProfile.get().let {
+                ProfileRow(
+                    id = it.id, username = it.username, display_name = it.display_name, plan = it.plan, avatar_url = it.avatar_url,
+                    is_banned = it.is_banned, plan_expires_at = it.plan_expires_at
+                )
+            } else client.postgrest.from("profiles")
                 .select { filter { eq("id", userId) } }
                 .decodeSingleOrNull<ProfileRow>()
         )
@@ -475,6 +490,11 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun fetchLatestActiveBroadcasts(limit: Int): List<com.watermelon.domain.model.Broadcast> = runCatching {
+        if (cloudFlags.profileOnCloud()) {
+            return@runCatching cloudCatalog.config().broadcasts.take(limit).map {
+                com.watermelon.domain.model.Broadcast(id = it.id.toLong(), message = it.message, sender = it.sender, active = it.active, createdAt = it.created_at.orEmpty())
+            }
+        }
         val rows = client.postgrest.from("broadcasts")
             .select {
                 filter { eq("active", true) }
@@ -495,6 +515,14 @@ class AuthRepositoryImpl @Inject constructor(
     }.onFailure { timber.log.Timber.e(it, "fetchLatestActiveBroadcasts failed") }.getOrDefault(emptyList())
 
     override suspend fun checkRemoteConfig(): RemoteConfig? = runCatching {
+        if (cloudFlags.profileOnCloud()) {
+            return@runCatching cloudCatalog.config().remote_config?.let {
+                RemoteConfig(
+                    maintenanceMode = it.maintenance_mode, disableYouTube = it.disable_youtube, disableAudius = it.disable_audius,
+                    disableJamendo = it.disable_jamendo, freeMaxPlaylists = it.free_max_playlists
+                )
+            }
+        }
         val row = client.postgrest.from("remote_config")
             .select {
                 limit(1)

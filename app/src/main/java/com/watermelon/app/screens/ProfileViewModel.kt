@@ -136,15 +136,15 @@ class ProfileViewModel @Inject constructor(
             // Only what changed: saving a photo must not fail because of an untouched username.
             if (state.displayName.isNotBlank() && state.displayName.trim() != _user.value?.displayName) {
                 authRepository.updateDisplayName(state.displayName.trim())
-                    .onFailure { error = "Failed to update display name" }
+                    .onFailure { error = (it as? IllegalStateException)?.message ?: "Failed to update display name" }
             }
             if (state.username.isNotBlank() && state.username.trim() != _user.value?.username) {
                 authRepository.updateUsername(state.username.trim())
-                    .onFailure { error = "Failed to update username" }
+                    .onFailure { error = (it as? IllegalStateException)?.message ?: "Failed to update username" }
             }
             if (state.avatarUrl.isNotBlank() && state.avatarUrl != _user.value?.avatarUrl) {
                 authRepository.updateAvatar(state.avatarUrl)
-                    .onFailure { error = "Failed to update avatar" }
+                    .onFailure { error = (it as? IllegalStateException)?.message ?: "Failed to update avatar" }
             }
 
             if (error == null) {

@@ -42,6 +42,8 @@ class MusicCatalogRepositoryImpl @Inject constructor(
     private val cachedSongDao: CachedSongDao,
     private val initializer: NewPipeInitializer,
     private val client: SupabaseClient,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags,
+    private val cloudCatalog: com.watermelon.data.cloud.CloudCatalog,
     @ApplicationContext private val context: android.content.Context
 ) : MusicCatalogRepository {
 
@@ -183,9 +185,10 @@ class MusicCatalogRepositoryImpl @Inject constructor(
             val genreKeywords = countryGenreMap[country] ?: emptyList()
 
             // Fetch artists that match the country's genres
+            val onCloud = if (cloudFlags.profileOnCloud()) cloudCatalog.artists() else null
             val artistRows = if (country == "Global" || genreKeywords.isEmpty()) {
                 // Global: top verified artists by trending_rank
-                client.postgrest.from("artists")
+                onCloud?.artists?.filter { it.verified }?.sortedBy { it.trending_rank ?: Int.MAX_VALUE }?.take(15) ?: client.postgrest.from("artists")
                     .select {
                         filter { eq("verified", true) }
                         order("trending_rank", Order.ASCENDING)
@@ -195,13 +198,13 @@ class MusicCatalogRepositoryImpl @Inject constructor(
             } else {
                 // Fetch all verified artists and filter by genre client-side
                 // (Supabase ARRAY contains filtering via overlaps/contains)
-                client.postgrest.from("artists")
+                (onCloud?.artists?.filter { it.verified }?.sortedByDescending { it.subscriber_count } ?: client.postgrest.from("artists")
                     .select {
                         filter { eq("verified", true) }
                         order("subscriber_count", Order.DESCENDING)
                         limit(50)
                     }
-                    .decodeList<ArtistRow>()
+                    .decodeList<ArtistRow>())
                     .filter { artist ->
                         val artistGenres = artist.genres.map { it.lowercase() }
                         genreKeywords.any { keyword ->
@@ -218,12 +221,12 @@ class MusicCatalogRepositoryImpl @Inject constructor(
 
             // Fetch songs for these artists — filter client-side since isIn may not be available
             // Fetch a broader set ordered by play_count and filter to our artists
-            val songRows = client.postgrest.from("artist_songs")
+            val songRows = (onCloud?.songs?.sortedByDescending { it.play_count } ?: client.postgrest.from("artist_songs")
                 .select {
                     order("play_count", Order.DESCENDING)
                     limit(200)
                 }
-                .decodeList<ArtistSongRow>()
+                .decodeList<ArtistSongRow>())
                 .filter { it.artist_id in artistIds }
                 .take(30)
 
@@ -440,7 +443,7 @@ class MusicCatalogRepositoryImpl @Inject constructor(
 
     override fun getActiveBroadcasts(): Flow<List<Broadcast>> = flow {
         val result = runCatching {
-            val rows = client.postgrest.from("broadcasts")
+            val rows = if (cloudFlags.profileOnCloud()) cloudCatalog.config().broadcasts else client.postgrest.from("broadcasts")
                 .select { filter { eq("active", true) } }
                 .decodeList<BroadcastRow>()
             rows.map {

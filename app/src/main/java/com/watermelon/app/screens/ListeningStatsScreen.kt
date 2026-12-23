@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -56,7 +59,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -77,6 +79,7 @@ import com.watermelon.data.listening.DayPart
 import com.watermelon.data.listening.ListeningSummary
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 // Watermelon palette for this screen: flesh red, rind green, seed black, pale rind.
@@ -134,11 +137,11 @@ fun ListeningStatsScreen(
                 s == null || s.isEmpty -> item(key = "empty") { Empty(state.title) }
                 else -> {
                     item(key = "hero") { MinutesCard(state.title, s, state.loading) }
-                    item(key = "rhythm") { Section("Your rhythm") { Rhythm(s, state.period) } }
-                    item(key = "parts") { Section("When you listen") { DayParts(s) } }
+                    if (s.buckets.any { it > 0 }) item(key = "rhythm") { Section("Your rhythm") { Rhythm(s) } }
+                    if (s.dayPart != null) item(key = "parts") { Section("When you listen") { DayParts(s) } }
                     if (s.topSongs.isNotEmpty()) item(key = "songs") { Section("On repeat") { OnRepeat(s) } }
                     if (s.topArtists.isNotEmpty()) item(key = "artists") { Section("Your artists") { Artists(s, state.artistImages) } }
-                    item(key = "highlights") { Highlights(s) }
+                    if (s.activeDays > 0) item(key = "highlights") { Highlights(s) }
                 }
             }
             item(key = "recap") { RecapCard(onOpenRecap = onOpenRecap, onOpenStats = null, modifier = Modifier.padding(top = 4.dp)) }
@@ -167,11 +170,15 @@ private fun PeriodPicker(state: StatsUiState, onPeriod: (StatsPeriod) -> Unit, o
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onOlder) { Icon(Icons.Default.ChevronLeft, "Earlier") }
-            AnimatedContent(state.title, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) }, label = "title", modifier = Modifier.weight(1f)) { t ->
-                Text(t, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            // The arrows are there only when there is music to go to.
+            if (state.olderBack != null) IconButton(onClick = onOlder) { Icon(Icons.Default.ChevronLeft, "Earlier") } else Spacer(Modifier.size(48.dp))
+            AnimatedContent(state.title to state.dates, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) }, label = "title", modifier = Modifier.weight(1f)) { (t, dates) ->
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(t, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (dates != null && dates != t) Text(dates, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            IconButton(onClick = onNewer, enabled = state.canGoForward) { Icon(Icons.Default.ChevronRight, "Later") }
+            if (state.newerBack != null) IconButton(onClick = onNewer) { Icon(Icons.Default.ChevronRight, "Later") } else Spacer(Modifier.size(48.dp))
         }
     }
 }
@@ -211,12 +218,13 @@ private fun MinutesCard(title: String, s: ListeningSummary, refreshing: Boolean)
             )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("${s.plays}", "plays"); Chip("${s.uniqueSongs}", "songs"); Chip("${s.uniqueArtists}", "artists")
+                Chip("%,d".format(s.plays), if (s.plays == 1) "play" else "plays")
+                if (s.uniqueSongs > 0) Chip("${s.uniqueSongs}", if (s.uniqueSongs == 1) "song" else "songs")
+                if (s.uniqueArtists > 0) Chip("${s.uniqueArtists}", if (s.uniqueArtists == 1) "artist" else "artists")
             }
-            s.older?.let { older ->
+            if (s.uniqueSongs > 0) s.older?.let { older ->
                 Text(
-                    "Plays, songs and artists are saved since ${older.songsFrom.format(DateTimeFormatter.ofPattern("d MMMM"))}. " +
-                        "Before that only your total time was kept (%,d plays on the leaderboard).".format(older.entries),
+                    "Songs and artists since ${older.songsFrom.format(DateTimeFormatter.ofPattern("d MMMM"))}",
                     color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp)
                 )
             }
@@ -251,37 +259,41 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 // ── Rhythm: bars per day (week/month) or month (year), growing in ─────────────
 
 @Composable
-private fun Rhythm(s: ListeningSummary, period: StatsPeriod) {
-    val values = s.buckets
-    val max = (values.maxOrNull() ?: 0).coerceAtLeast(1)
+private fun Rhythm(s: ListeningSummary) {
+    // Only the days (or months) with music: number of the bucket to its minutes.
+    val bars = s.buckets.withIndex().filter { it.value > 0 }
+    val max = bars.maxOf { it.value }
     val grow = remember(s) { Animatable(0f) }
     LaunchedEffect(s) { grow.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
-    val labels: List<String> = when (period) {
-        StatsPeriod.WEEK -> (0 until values.size).map { s.from.plusDays(it.toLong()).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()) }
-        StatsPeriod.MONTH -> (0 until values.size).map { i -> if (i % 5 == 0) "${i + 1}" else "" }
-        StatsPeriod.YEAR -> (1..12).map { java.time.Month.of(it).getDisplayName(TextStyle.NARROW, Locale.getDefault()) }
+    // From the summary's own dates: right after a tap on Month or Year the old period is still shown.
+    val days = ChronoUnit.DAYS.between(s.from, s.to) + 1
+    fun label(i: Int): String = when {
+        days <= 7 -> s.from.plusDays(i.toLong()).format(DateTimeFormatter.ofPattern("EEE d"))
+        days <= 31 -> s.from.plusDays(i.toLong()).dayOfMonth.toString()
+        else -> s.from.plusMonths(i.toLong()).month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
     }
-    val peak = values.indexOf(values.maxOrNull())
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(Modifier.fillMaxWidth().height(130.dp)) {
-        val n = values.size.coerceAtLeast(1)
-        val gap = if (n > 14) 3f else 10f
-        val w = (size.width - gap * (n - 1)) / n
-        values.forEachIndexed { i, v ->
-            val x = i * (w + gap)
-            drawRoundRect(track, topLeft = Offset(x, 0f), size = Size(w, size.height), cornerRadius = CornerRadius(w / 2))
-            val h = size.height * (v.toFloat() / max) * grow.value
-            if (h > 0f) drawRoundRect(
-                if (i == peak) Brush.verticalGradient(listOf(Flesh, FleshDeep)) else Brush.verticalGradient(listOf(Rind, RindDeep)),
-                topLeft = Offset(x, size.height - h), size = Size(w, h), cornerRadius = CornerRadius(w / 2)
-            )
+    // A long month: every second or third date, so the numbers don't run into each other.
+    val step = (bars.size + 9) / 10
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (bars.size > 14) 3.dp else 8.dp)) {
+        bars.forEachIndexed { n, (i, minutes) ->
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (bars.size <= 7) {
+                    Text("$minutes min", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Spacer(Modifier.height(4.dp))
+                }
+                Box(Modifier.height(116.dp).widthIn(max = 40.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                    Box(
+                        Modifier.fillMaxWidth().fillMaxHeight((minutes.toFloat() / max * grow.value).coerceIn(0.03f, 1f))
+                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
+                            .background(Brush.verticalGradient(if (minutes == max) listOf(Flesh, FleshDeep) else listOf(Rind, RindDeep)))
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(if (n % step == 0) label(i) else "", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            }
         }
     }
-    Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth()) {
-        labels.forEach { l -> Text(l, Modifier.weight(1f), fontSize = 11.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
-    }
-    s.busiestDay?.let { d ->
+    if (bars.size > 1) s.busiestDay?.let { d ->
         Spacer(Modifier.height(10.dp))
         Text(
             "Biggest day: ${d.format(DateTimeFormatter.ofPattern("EEEE, d MMM"))} · ${s.busiestDayMinutes} min",
@@ -292,6 +304,7 @@ private fun Rhythm(s: ListeningSummary, period: StatsPeriod) {
 
 // ── Time of day: one stacked bar + persona ───────────────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DayParts(s: ListeningSummary) {
     val grow = remember(s) { Animatable(0f) }
@@ -301,7 +314,7 @@ private fun DayParts(s: ListeningSummary) {
         Text(p.blurb, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
     }
-    val parts = DayPart.values()
+    val parts = DayPart.values().filter { (s.dayPartShare[it] ?: 0) > 0 }
     Canvas(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(50))) {
         var x = 0f
         val total = parts.sumOf { s.dayPartShare[it] ?: 0 }.coerceAtLeast(1)
@@ -312,12 +325,13 @@ private fun DayParts(s: ListeningSummary) {
         }
     }
     Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    // Wraps to a second line on narrow phones or with large text.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         parts.forEach { p ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(9.dp).clip(CircleShape).background(PartColors.getValue(p)))
                 Spacer(Modifier.width(5.dp))
-                Text("${p.label.removeSuffix("s").replace("Late night", "Night")} ${s.dayPartShare[p] ?: 0}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${p.label.removeSuffix("s").replace("Late night", "Night")} ${s.dayPartShare[p] ?: 0}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -378,7 +392,7 @@ private fun Artists(s: ListeningSummary, images: Map<String, String>) {
 private fun Highlights(s: ListeningSummary) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Tile(Icons.Default.LocalFireDepartment, "${s.longestStreak} days", "Longest streak", Color(0xFFFF7A59), Modifier.weight(1f))
+            Tile(Icons.Default.LocalFireDepartment, if (s.longestStreak == 1) "1 day" else "${s.longestStreak} days", "Longest streak", Color(0xFFFF7A59), Modifier.weight(1f))
             Tile(Icons.Default.Today, "${s.activeDays}", s.older?.let { "Days with music since ${it.songsFrom.format(DateTimeFormatter.ofPattern("d MMM"))}" } ?: "Days with music", Rind, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -429,7 +443,7 @@ private fun Empty(title: String) {
 private fun shareText(title: String, s: ListeningSummary): Intent {
     val text = buildString {
         append("My Watermelon listening · $title\n")
-        append(if (s.older == null) "${s.minutes} minutes · ${s.plays} plays\n" else "${s.minutes} minutes\n")
+        append("%,d minutes · %,d plays\n".format(s.minutes, s.plays))
         s.topArtists.firstOrNull()?.let { append("Top artist: ${it.name}\n") }
         s.topSongs.firstOrNull()?.let { append("On repeat: ${it.title} – ${it.artist}\n") }
         s.dayPart?.let { append("I'm a ${it.persona}") }

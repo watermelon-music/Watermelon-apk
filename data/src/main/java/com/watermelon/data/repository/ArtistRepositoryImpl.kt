@@ -21,7 +21,9 @@ import javax.inject.Singleton
 @Singleton
 class ArtistRepositoryImpl @Inject constructor(
     private val initializer: NewPipeInitializer,
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags,
+    private val cloudCatalog: com.watermelon.data.cloud.CloudCatalog
 ) : ArtistRepository {
 
     private val youtube = ServiceList.YouTube
@@ -29,6 +31,12 @@ class ArtistRepositoryImpl @Inject constructor(
     // ── Supabase-first: Trending Artists from artists table ─────────────────
     override suspend fun getTrendingArtists(): Result<List<Artist>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (cloudFlags.profileOnCloud()) {
+                val all = cloudCatalog.artists().artists
+                return@runCatching all.filter { it.verified && it.trending_rank != null }.sortedBy { it.trending_rank }.take(20)
+                    .ifEmpty { all.filter { it.is_featured }.sortedByDescending { it.subscriber_count }.take(20) }
+                    .map { it.toDomain() }
+            }
             val rows = client.postgrest.from("artists")
                 .select {
                     filter {
@@ -65,6 +73,10 @@ class ArtistRepositoryImpl @Inject constructor(
     // ── Supabase-first: Featured Artists from artists table ──────────────────
     override suspend fun getFeaturedArtists(): Result<List<Artist>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (cloudFlags.profileOnCloud()) {
+                return@runCatching cloudCatalog.artists().artists.filter { it.is_featured }
+                    .sortedByDescending { it.subscriber_count }.take(10).map { it.toDomain() }
+            }
             val rows = client.postgrest.from("artists")
                 .select {
                     filter { eq("is_featured", true) }
@@ -121,7 +133,8 @@ class ArtistRepositoryImpl @Inject constructor(
     override suspend fun getArtistSongs(channelUrl: String): Result<List<Song>> = withContext(Dispatchers.IO) {
         // Try Supabase artist_songs first (using artist_id)
         runCatching {
-            val artistSongs = client.postgrest.from("artist_songs")
+            val onCloud = if (cloudFlags.profileOnCloud()) cloudCatalog.artists() else null
+            val artistSongs = onCloud?.songs?.filter { it.artist_id == channelUrl }?.sortedBy { it.position }?.take(30) ?: client.postgrest.from("artist_songs")
                 .select {
                     filter { eq("artist_id", channelUrl) }
                     order("position", Order.ASCENDING)
@@ -131,7 +144,7 @@ class ArtistRepositoryImpl @Inject constructor(
 
             if (artistSongs.isNotEmpty()) {
                 // Need the artist name — fetch artist row
-                val artistRow = runCatching {
+                val artistRow = if (onCloud != null) onCloud.artists.firstOrNull { it.id == channelUrl } else runCatching {
                     client.postgrest.from("artists")
                         .select { filter { eq("id", channelUrl) } }
                         .decodeList<ArtistRow>()

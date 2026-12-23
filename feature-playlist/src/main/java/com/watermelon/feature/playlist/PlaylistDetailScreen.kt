@@ -188,7 +188,7 @@ fun PlaylistDetailScreen(
                     else
                         Modifier.widthIn(max = maxWidth).fillMaxWidth()
                 ),
-            contentPadding = PaddingValues(bottom = 32.dp)
+            contentPadding = PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current + 32.dp)
         ) {
             // ── Cover Mosaic Header ──────────────────────────────
             item {
@@ -410,149 +410,132 @@ private fun PlaylistCoverHeader(
     /** False for playlists from the phone: their songs are files already. */
     showDownload: Boolean = true
 ) {
-    val headerHeight = if (isLandscape()) 180.dp else 260.dp
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(headerHeight)
-    ) {
+    Box(Modifier.fillMaxWidth()) {
         // A nature scene of its own for every playlist (drawn on the phone, no downloads).
         com.watermelon.core.designsystem.component.NatureScene(
             seed = playlistId,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.matchParentSize()
         )
-
-        // Gradient overlay for readability
+        // Darker towards the songs, so the text is readable and the scene ends softly.
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.15f),
-                            Color.Black.copy(alpha = 0.85f)
-                        ),
-                        startY = 80f
-                    )
-                )
+            Modifier.matchParentSize().background(
+                Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.6f), MaterialTheme.colorScheme.background))
+            )
         )
 
-        // Playlist info overlay
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                // Leave room for the Download / Shuffle / Play buttons on the right.
-                .padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 196.dp)
-        ) {
-            // Waveform code
-            playlist?.id?.let { pid ->
-                val blocks = listOf('▁', '▂', '▃', '▄', '▅', '▆', '▇', '█')
-                val code = remember(pid) {
-                    val random = kotlin.random.Random(pid.hashCode())
-                    buildString { for (i in 0 until 10) append(blocks[random.nextInt(blocks.size)]) }
-                }
-                Text(
-                    text = code,
-                    style = MaterialTheme.typography.bodySmall.copy(color = Color.White.copy(alpha = 0.6f)),
-                    letterSpacing = 2.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-            Text(
-                text = playlist?.name ?: "Playlist",
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (songs.size == 1) "1 song" else "${songs.size} songs",
-                style = MaterialTheme.typography.bodyMedium.copy(color = Color.White.copy(alpha = 0.75f))
-            )
-            if (!isOwned && playlist != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = onImportClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = WatermelonRed,
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = adaptiveHorizontalPadding(), vertical = 16.dp)) {
+            // Cover with the name right beside it
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PlaylistCover(songs, Modifier.size(if (isLandscape()) 88.dp else 112.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Add to Library",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        text = playlist?.name ?: "Playlist",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold, color = Color.White),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(4.dp))
+                    val origin = playlist?.source?.takeIf { it != com.watermelon.domain.model.PlaylistSource.CREATED }?.label
+                    Text(
+                        text = listOfNotNull(origin, if (songs.size == 1) "1 song" else "${songs.size} songs").joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium.copy(color = Color.White.copy(alpha = 0.8f)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    // Waveform code
+                    playlist?.id?.let { pid ->
+                        val blocks = listOf('▁', '▂', '▃', '▄', '▅', '▆', '▇', '█')
+                        val code = remember(pid) {
+                            val random = kotlin.random.Random(pid.hashCode())
+                            buildString { for (i in 0 until 10) append(blocks[random.nextInt(blocks.size)]) }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = code,
+                            style = MaterialTheme.typography.bodySmall.copy(color = Color.White.copy(alpha = 0.6f)),
+                            letterSpacing = 2.sp,
+                            maxLines = 1
+                        )
+                    }
                 }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            // Play, Shuffle, Download
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        val songsList = songs.map { it.toSong() }
+                        if (songsList.isNotEmpty()) onPlayAllClick(songsList)
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    enabled = songs.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = WatermelonRed, contentColor = Color.White),
+                    shape = CircleShape
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play All", modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Play", fontWeight = FontWeight.Bold)
+                }
+                val outline = ButtonDefaults.outlinedButtonBorder.copy(brush = androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.5f)))
+                OutlinedIconButton(
+                    onClick = {
+                        val songsList = songs.map { it.toSong() }
+                        if (songsList.isNotEmpty()) onShuffleClick(songsList)
+                    },
+                    modifier = Modifier.size(46.dp),
+                    enabled = songs.isNotEmpty(),
+                    border = outline
+                ) {
+                    Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle", tint = Color.White, modifier = Modifier.size(21.dp))
+                }
+                if (showDownload) OutlinedIconButton(
+                    onClick = onDownloadClick,
+                    modifier = Modifier.size(46.dp),
+                    enabled = songs.isNotEmpty() && !isDownloading,
+                    border = outline
+                ) {
+                    if (isDownloading) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Icon(
+                            if (allDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                            contentDescription = if (allDownloaded) "Playlist downloaded" else "Download playlist",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+            }
+            if (!isOwned && playlist != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onImportClick,
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    border = ButtonDefaults.outlinedButtonBorder.copy(brush = androidx.compose.ui.graphics.SolidColor(WatermelonRed)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    shape = CircleShape
+                ) { Text("Add to Library", fontWeight = FontWeight.Bold) }
             }
         }
+    }
+}
 
-        // Play + Shuffle buttons (bottom right)
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Download the whole playlist
-            if (showDownload) OutlinedIconButton(
-                onClick = onDownloadClick,
-                modifier = Modifier.size(48.dp),
-                enabled = songs.isNotEmpty() && !isDownloading,
-                border = ButtonDefaults.outlinedButtonBorder.copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.6f))
-                )
-            ) {
-                if (isDownloading) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                } else {
-                    Icon(
-                        if (allDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                        contentDescription = if (allDownloaded) "Playlist downloaded" else "Download playlist",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
+/** Four different covers make a grid; with fewer, one cover fills the square. */
+@Composable
+private fun PlaylistCover(songs: List<PlaylistSong>, modifier: Modifier) {
+    val covers = songs.mapNotNull { it.coverUrl?.takeIf(String::isNotBlank) }.distinct().take(4)
+    Box(modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        if (covers.isEmpty()) Icon(
+            Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(40.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        ) else if (covers.size < 4) AsyncImage(covers[0], null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Column(Modifier.fillMaxSize()) {
+            covers.chunked(2).forEach { pair ->
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    pair.forEach { AsyncImage(it, null, Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop) }
                 }
-            }
-            // Shuffle
-            OutlinedIconButton(
-                onClick = {
-                    val songsList = songs.map { it.toSong() }
-                    if (songsList.isNotEmpty()) onShuffleClick(songsList)
-                },
-                modifier = Modifier.size(48.dp),
-                enabled = songs.isNotEmpty(),
-                border = ButtonDefaults.outlinedButtonBorder.copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.6f))
-                )
-            ) {
-                Icon(
-                    Icons.Filled.Shuffle,
-                    contentDescription = "Shuffle",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            // Play all
-            FilledIconButton(
-                onClick = {
-                    val songsList = songs.map { it.toSong() }
-                    if (songsList.isNotEmpty()) onPlayAllClick(songsList)
-                },
-                modifier = Modifier.size(56.dp),
-                enabled = songs.isNotEmpty(),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = WatermelonRed,
-                    contentColor = Color.White
-                ),
-                shape = CircleShape
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Play All", modifier = Modifier.size(28.dp))
             }
         }
     }
@@ -583,41 +566,29 @@ private fun PlaylistSongItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = adaptiveHorizontalPadding(), vertical = 8.dp),
+            .padding(start = adaptiveHorizontalPadding(), end = adaptiveHorizontalPadding() - 8.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Index number
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "$index",
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = if (index % 2 == 0)
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    else WatermelonRed
-                )
-            )
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = "$index",
+            modifier = Modifier.widthIn(min = 24.dp),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.width(6.dp))
 
         // Cover art
         AsyncImage(
             model = song.coverUrl ?: com.watermelon.core.designsystem.R.drawable.app_logo,
             contentDescription = song.title,
             modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(10.dp)),
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp)),
             contentScale = ContentScale.Crop
         )
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
 
         // Title + artist
         Column(modifier = Modifier.weight(1f)) {
@@ -650,11 +621,6 @@ private fun PlaylistSongItem(
             }
         }
     }
-
-    HorizontalDivider(
-        modifier = Modifier.padding(start = (36 + 12 + 52 + 12 + 8).dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-    )
 }
 
 /** "Downloading: <playlist>" with totals, the current song and cancel / retry actions. */

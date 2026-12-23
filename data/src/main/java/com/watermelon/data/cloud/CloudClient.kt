@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -43,6 +44,7 @@ class CloudClient @Inject constructor(
     suspend fun put(path: String, body: JsonElement): JsonElement = call("PUT", path, body)
     suspend fun patch(path: String, body: JsonElement): JsonElement = call("PATCH", path, body)
     suspend fun delete(path: String): JsonElement = call("DELETE", path, null)
+    suspend fun putJpeg(path: String, jpeg: ByteArray): JsonElement = send("PUT", path, jpeg.toRequestBody(JPEG))
 
     /** Public, no login (e.g. /v1/flags). */
     suspend fun getPublic(path: String): JsonElement = withContext(Dispatchers.IO) {
@@ -52,12 +54,15 @@ class CloudClient @Inject constructor(
         }
     }
 
-    private suspend fun call(method: String, path: String, body: JsonElement?): JsonElement = withContext(Dispatchers.IO) {
+    private suspend fun call(method: String, path: String, body: JsonElement?): JsonElement =
+        send(method, path, body?.let { json.encodeToString(JsonElement.serializer(), it).toRequestBody(JSON) })
+
+    private suspend fun send(method: String, path: String, body: RequestBody?): JsonElement = withContext(Dispatchers.IO) {
         var token = supabase.auth.currentSessionOrNull()?.accessToken ?: throw CloudSignedOutException()
         repeat(2) { attempt ->
             val req = Request.Builder().url(root + path)
                 .header("Authorization", "Bearer $token")
-                .method(method, body?.let { json.encodeToString(JsonElement.serializer(), it).toRequestBody(JSON) })
+                .method(method, body)
                 .build()
             http.newCall(req).execute().use { res ->
                 val text = res.body?.string().orEmpty()
@@ -83,5 +88,6 @@ class CloudClient @Inject constructor(
 
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
+        val JPEG = "image/jpeg".toMediaType()
     }
 }

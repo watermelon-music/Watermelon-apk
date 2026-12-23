@@ -694,8 +694,8 @@ private fun PlaylistList(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.watermelon.core.designsystem.layout.LocalMiniPlayerInset.current),
             columns = GridCells.Adaptive(minSize = adaptiveListMinSize()),
             modifier = modifier.padding(horizontal = adaptiveHorizontalPadding(), vertical = WatermelonSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(WatermelonSpacing.md),
-            horizontalArrangement = Arrangement.spacedBy(WatermelonSpacing.md)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             gridItemsIndexed(playlists, key = { _, p -> p.id }) { index, playlist ->
                 var menuExpanded by remember { mutableStateOf(false) }
@@ -722,20 +722,21 @@ private fun PlaylistList(
                             .background(cardGradient)
                     ) {
                         Row(
-                            modifier = Modifier.padding(WatermelonSpacing.md),
+                            modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box {
                                 PlaylistCoverGrid(
                                     songs = playlist.songs,
-                                    modifier = Modifier.size(64.dp)
+                                    modifier = Modifier.size(56.dp)
                                 )
                                 PlaylistSourceBadge(
                                     source = playlist.source,
-                                    modifier = Modifier.align(Alignment.BottomEnd).offset(x = 5.dp, y = 5.dp)
+                                    modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
+                                    size = 18.dp
                                 )
                             }
-                            Spacer(modifier = Modifier.width(WatermelonSpacing.md))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = playlist.name,
@@ -823,49 +824,23 @@ private fun PlaylistCoverGrid(
     songs: List<com.watermelon.domain.model.PlaylistSong>,
     modifier: Modifier = Modifier
 ) {
-    val covers = songs.mapNotNull { it.coverUrl }.take(4)
+    // Four different covers make a grid; with fewer, one cover fills the square.
+    val covers = songs.mapNotNull { it.coverUrl?.takeIf(String::isNotBlank) }.distinct().take(4)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        when (covers.size) {
-            0 -> {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                    contentDescription = null,
-                    modifier = Modifier.align(Alignment.Center).size(32.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                )
-            }
-            1 -> {
-                AsyncImage(model = covers[0], contentDescription = null, modifier = Modifier.fillMaxSize())
-            }
-            2 -> {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(model = covers[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight())
-                    AsyncImage(model = covers[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight())
-                }
-            }
-            3 -> {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(model = covers[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight())
-                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        AsyncImage(model = covers[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth())
-                        AsyncImage(model = covers[2], contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth())
-                    }
-                }
-            }
-            else -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(model = covers[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight())
-                        AsyncImage(model = covers[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight())
-                    }
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(model = covers[2], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight())
-                        AsyncImage(model = covers[3], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight())
-                    }
+        if (covers.isEmpty()) Icon(
+            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+            contentDescription = null,
+            modifier = Modifier.align(Alignment.Center).size(26.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        ) else if (covers.size < 4) AsyncImage(covers[0], null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Column(modifier = Modifier.fillMaxSize()) {
+            covers.chunked(2).forEach { pair ->
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    pair.forEach { AsyncImage(it, null, Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop) }
                 }
             }
         }

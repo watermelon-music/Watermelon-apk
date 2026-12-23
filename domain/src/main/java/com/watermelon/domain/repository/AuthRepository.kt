@@ -18,7 +18,6 @@ interface AuthRepository {
     suspend fun uploadAvatar(jpeg: ByteArray): Result<String>
     suspend fun deleteAccount(): Result<Unit>
     suspend fun refreshUser(): User?
-    suspend fun updateUserPlan(plan: String): Result<Unit>
     fun isAuthenticated(): Flow<Boolean>
     fun getCurrentUser(): Flow<User?>
     val isPremium: Flow<Boolean>

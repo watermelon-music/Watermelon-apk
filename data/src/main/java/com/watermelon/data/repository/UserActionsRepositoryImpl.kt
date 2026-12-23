@@ -32,7 +32,8 @@ class UserActionsRepositoryImpl @Inject constructor(
     private val accountGuard: com.watermelon.data.session.AccountDataGuard,
     private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
     private val activityLog: com.watermelon.data.listening.ActivityLog,
-    private val librarySync: dagger.Lazy<com.watermelon.data.cloud.LibrarySync>
+    private val librarySync: dagger.Lazy<com.watermelon.data.cloud.LibrarySync>,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags
 ) : UserActionsRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -46,9 +47,11 @@ class UserActionsRepositoryImpl @Inject constructor(
                 if (status is SessionStatus.Authenticated) {
                     // Never upload another account's likes or history to this one.
                     accountGuard.ensureOwner(status.session.user?.id)
-                    syncUnsynced()
-                    retryRemovals()
-                    pullRemoteFavorites()
+                    if (cloudFlags.supabaseWrites()) {
+                        syncUnsynced()
+                        retryRemovals()
+                        pullRemoteFavorites()
+                    }
                     librarySync.get().sync()
                 }
             }
@@ -99,7 +102,7 @@ class UserActionsRepositoryImpl @Inject constructor(
             )
         )
         val userId = getUserId()
-        if (userId != null) {
+        if (userId != null && cloudFlags.supabaseWrites()) {
             runCatching {
                 client.postgrest.from("favorites").upsert(
                     FavoriteRow(
@@ -120,6 +123,7 @@ class UserActionsRepositoryImpl @Inject constructor(
     override suspend fun removeFromFavorites(songId: String): Result<Unit> = runCatching {
         userActionDao.removeFavorite(songId)
         librarySync.get().favoriteRemoved(songId)
+        if (!cloudFlags.supabaseWrites()) return@runCatching
         // Remembered until the server confirms it, so a song unliked offline doesn't come back.
         setPendingRemoval(songId, pending = true)
         getUserId()?.let { deleteRemoteFavorite(it, songId) }
@@ -189,8 +193,9 @@ class UserActionsRepositoryImpl @Inject constructor(
             )
         }.onFailure { Timber.w(it, "Local listening log insert failed") }.getOrNull()
 
+        // The uploaded log is what counts; this copy keeps Supabase right for older versions.
         val userId = getUserId()
-        if (userId != null) {
+        if (userId != null && cloudFlags.supabaseWrites()) {
             runCatching {
                 client.postgrest.from("listening_history").insert(
                     HistoryRow(

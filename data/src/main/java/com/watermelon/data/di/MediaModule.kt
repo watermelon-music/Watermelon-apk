@@ -100,7 +100,22 @@ object MediaModule {
             )
             .build()
 
-        return ExoPlayer.Builder(context)
+        // Quiet uploads (common in imported playlists) are raised to the level of the other songs.
+        val leveling = com.watermelon.data.playback.LevelingAudioProcessor(context)
+        val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(leveling))
+                    .build()
+        }
+
+        return ExoPlayer.Builder(context, renderers)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(dataSourceFactory).setLoadErrorHandlingPolicy(loadErrorPolicy)
             )
@@ -117,5 +132,11 @@ object MediaModule {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+            .apply {
+                addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) =
+                        leveling.onSong(mediaItem?.mediaId)
+                })
+            }
     }
 }

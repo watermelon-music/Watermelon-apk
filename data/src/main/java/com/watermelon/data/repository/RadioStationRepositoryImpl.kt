@@ -24,7 +24,8 @@ class RadioStationRepositoryImpl @Inject constructor(
     private val dao: RadioStationDao,
     private val client: SupabaseClient,
     private val activityLog: com.watermelon.data.listening.ActivityLog,
-    private val librarySync: dagger.Lazy<com.watermelon.data.cloud.LibrarySync>
+    private val librarySync: dagger.Lazy<com.watermelon.data.cloud.LibrarySync>,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags
 ) : RadioStationRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -46,7 +47,7 @@ class RadioStationRepositoryImpl @Inject constructor(
         dao.insertStation(station.toEntity("favorite"))
         librarySync.get().radioAdded(uuid)
         val userId = getUserId()
-        if (userId != null) {
+        if (userId != null && cloudFlags.supabaseWrites()) {
             runCatching {
                 client.postgrest.from("radio_favorites").upsert(
                     RadioFavoriteRow(
@@ -67,7 +68,7 @@ class RadioStationRepositoryImpl @Inject constructor(
         dao.removeFavorite(stationUuid)
         librarySync.get().radioRemoved(stationUuid)
         val userId = getUserId()
-        if (userId != null) {
+        if (userId != null && cloudFlags.supabaseWrites()) {
             runCatching {
                 client.postgrest.from("radio_favorites").delete {
                     filter {
@@ -91,6 +92,7 @@ class RadioStationRepositoryImpl @Inject constructor(
 
     private suspend fun syncRemoteFavorites() {
         val userId = getUserId() ?: return
+        if (!cloudFlags.supabaseWrites()) return // LibrarySync brings them from Cloudflare
         val remote = runCatching {
             client.postgrest.from("radio_favorites")
                 .select { filter { eq("user_id", userId) } }

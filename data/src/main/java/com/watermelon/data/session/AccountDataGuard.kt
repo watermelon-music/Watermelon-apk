@@ -45,7 +45,9 @@ class AccountDataGuard @Inject constructor(
     // Providers: these repositories are created lazily, so the guard can be used by any of them.
     private val autoplayEngine: Provider<AutoplayEngine>,
     private val dailyMixRepository: Provider<DailyMixRepository>,
-    private val playlistRepository: Provider<PlaylistRepository>
+    private val playlistRepository: Provider<PlaylistRepository>,
+    private val cloud: com.watermelon.data.cloud.CloudClient,
+    private val cloudFlags: Provider<com.watermelon.data.cloud.CloudFlags>
 ) {
     private val prefs = context.getSharedPreferences("account_guard", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -104,7 +106,7 @@ class AccountDataGuard @Inject constructor(
         runCatching {
             if (userActionDao.getRecentlyPlayed().first().isNotEmpty()) return
             val since = Instant.ofEpochMilli(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(RESTORE_DAYS))
-            val rows = client.postgrest.from("listening_history").select {
+            val rows = if (!cloudFlags.get().supabaseWrites()) recentFromCloud(userId, since) else client.postgrest.from("listening_history").select {
                 filter {
                     eq("user_id", userId)
                     gte("played_at", since.toString())
@@ -143,7 +145,25 @@ class AccountDataGuard @Inject constructor(
         }.onFailure { Timber.w(it, "Restoring listening history failed") }
     }
 
+    private suspend fun recentFromCloud(userId: String, since: Instant): List<HistoryRow> =
+        cloud.json.decodeFromJsonElement(
+            kotlinx.serialization.builtins.ListSerializer(RecentPlay.serializer()), cloud.get("/v1/listen/recent?since=$since")
+        ).map {
+            HistoryRow(
+                user_id = userId, song_id = it.song_id, title = it.title, artist = it.artist, cover_url = it.cover_url,
+                audio_url = if (YOUTUBE_ID.matches(it.song_id)) "https://www.youtube.com/watch?v=${it.song_id}" else null,
+                duration_ms = it.listened_ms, played_at = it.played_at
+            )
+        }
+
+    @kotlinx.serialization.Serializable
+    private data class RecentPlay(
+        val song_id: String, val title: String = "", val artist: String? = null, val cover_url: String? = null,
+        val listened_ms: Long = 0, val played_at: String
+    )
+
     private companion object {
+        val YOUTUBE_ID = Regex("[A-Za-z0-9_-]{11}")
         const val KEY_OWNER = "owner_user_id"
         const val RESTORE_DAYS = 14L
         const val RESTORE_PLAYS = 500

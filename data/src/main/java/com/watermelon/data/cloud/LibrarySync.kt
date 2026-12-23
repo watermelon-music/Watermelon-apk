@@ -41,7 +41,8 @@ class LibrarySync @Inject constructor(
     private val userActionDao: UserActionDao,
     private val radioDao: RadioStationDao,
     private val downloadDao: DownloadDao,
-    private val authRepository: com.watermelon.domain.repository.AuthRepository
+    private val authRepository: com.watermelon.domain.repository.AuthRepository,
+    private val cloudFlags: CloudFlags
 ) {
     private val prefs = context.getSharedPreferences("library_sync", Context.MODE_PRIVATE)
     private val appVersion = runCatching {
@@ -86,6 +87,7 @@ class LibrarySync @Inject constructor(
             val favs = userActionDao.getFavorites().first()
             val radios = radioDao.getFavoriteStations().first()
             val downloads = downloadDao.getAll().first()
+            val profileThere = cloudFlags.profileOnCloud()
             val body = buildJsonObject {
                 put("favorites", buildJsonArray {
                     favs.forEach { f ->
@@ -117,7 +119,8 @@ class LibrarySync @Inject constructor(
                 })
                 // Name, username and photo, so friends can find this user on Cloudflare. Fields the
                 // app doesn't know (profile couldn't be loaded) are null and left out, never guessed.
-                runCatching { authRepository.getCurrentUser().first() }.getOrNull()?.let { u ->
+                // Once the profile itself lives there, there is nothing to copy.
+                if (!profileThere) runCatching { authRepository.getCurrentUser().first() }.getOrNull()?.let { u ->
                     put("profile", buildJsonObject {
                         u.username?.let { put("username", it) }; u.displayName?.let { put("display_name", it) }
                         u.avatarUrl?.let { put("avatar_url", it) }

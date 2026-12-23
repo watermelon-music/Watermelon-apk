@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 
@@ -28,12 +29,30 @@ data class StatsUiState(
     val loading: Boolean = true,
     val summary: ListeningSummary? = null,
     /** Real artist photos for the top artists, by name. */
-    val artistImages: Map<String, String> = emptyMap()
+    val artistImages: Map<String, String> = emptyMap(),
+    /** Every date with music; null until known. */
+    val listenedDays: Set<LocalDate>? = null
 ) {
     val from: LocalDate get() = StatsRange.from(period, back)
     val to: LocalDate get() = StatsRange.to(period, back)
     val title: String get() = StatsRange.title(period, back)
-    val canGoForward: Boolean get() = back > 0
+    /** The nearest earlier / later period with music in it; periods without any are skipped. */
+    val olderBack: Int? get() = listenedDays?.map { StatsRange.back(period, it) }?.filter { it > back }?.minOrNull()
+    val newerBack: Int? get() = if (back == 0) null else
+        listenedDays?.map { StatsRange.back(period, it) }?.filter { it in 0 until back }?.maxOrNull() ?: 0
+    /** "21 – 23 Dec": the dates in this period that have music. Null when there are none, and for a year. */
+    val dates: String? get() {
+        // The year's total can be older than the songs: these dates would look like all of it.
+        if (period == StatsPeriod.YEAR) return null
+        val days = listenedDays?.filter { it in from..to }?.takeIf { it.isNotEmpty() } ?: return null
+        val first = days.min(); val last = days.max()
+        val full = DateTimeFormatter.ofPattern("d MMM")
+        return when {
+            first == last -> first.format(full)
+            first.month == last.month && first.year == last.year -> "${first.dayOfMonth} – ${last.format(full)}"
+            else -> "${first.format(full)} – ${last.format(full)}"
+        }
+    }
 }
 
 object StatsRange {
@@ -43,6 +62,12 @@ object StatsRange {
         StatsPeriod.MONTH -> today.withDayOfMonth(1).minusMonths(back.toLong())
         StatsPeriod.YEAR -> today.withDayOfYear(1).minusYears(back.toLong())
     }
+    /** How many periods before the current one [day] is in. */
+    fun back(p: StatsPeriod, day: LocalDate): Int = when (p) {
+        StatsPeriod.WEEK -> ChronoUnit.WEEKS.between(ListeningStats.weekOf(day).first, from(p, 0))
+        StatsPeriod.MONTH -> ChronoUnit.MONTHS.between(day.withDayOfMonth(1), from(p, 0))
+        StatsPeriod.YEAR -> (from(p, 0).year - day.year).toLong()
+    }.toInt()
     fun to(p: StatsPeriod, back: Int): LocalDate = from(p, back).let { f ->
         when (p) {
             StatsPeriod.WEEK -> f.plusDays(6)
@@ -76,8 +101,9 @@ class ListeningStatsViewModel @Inject constructor(
     init { load() }
 
     fun setPeriod(p: StatsPeriod) { if (p != _state.value.period) { _state.update { it.copy(period = p, back = 0) }; load() } }
-    fun older() { _state.update { it.copy(back = it.back + 1) }; load() }
-    fun newer() { if (_state.value.back > 0) { _state.update { it.copy(back = it.back - 1) }; load() } }
+    fun older() = goTo(_state.value.olderBack)
+    fun newer() = goTo(_state.value.newerBack)
+    private fun goTo(back: Int?) { if (back != null) { _state.update { it.copy(back = back) }; load() } }
 
     fun load() {
         job?.cancel()
@@ -85,7 +111,8 @@ class ListeningStatsViewModel @Inject constructor(
             val s = _state.value
             _state.update { it.copy(loading = true) }
             val summary = repository.summary(s.from, s.to, monthly = s.period == StatsPeriod.YEAR)
-            _state.update { it.copy(loading = false, summary = summary) }
+            val days = repository.listenedDays()
+            _state.update { it.copy(loading = false, summary = summary, listenedDays = days) }
             val images = summary.topArtists.take(6).map { a ->
                 async { (repository.artistImage(a.name) ?: a.coverUrl)?.let { a.name to it } }
             }.awaitAll().filterNotNull().toMap()

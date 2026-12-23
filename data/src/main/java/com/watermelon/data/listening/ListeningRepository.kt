@@ -119,18 +119,25 @@ class ListeningRepository @Inject constructor(
 
     /**
      * Stats for any range, worked out by the cloud from everything uploaded (all phones, after
-     * reinstalls). Uploads this phone's newest plays first. Falls back to the phone's own copy
-     * when offline. [monthly] = 12 month buckets (Recap), otherwise one bucket per day.
+     * reinstalls) and by the phone from its own copy; the one with more listening is used. Stats and
+     * the Recap both come from here, so they always agree. [monthly] = 12 month buckets (Recap), otherwise one bucket per day.
      */
     suspend fun summary(from: LocalDate, to: LocalDate, monthly: Boolean): ListeningSummary = withContext(Dispatchers.IO) {
         upload()
+        val onPhone = ListeningStats.summarize(plays(from), from, to, zone, monthly)
         runCatching {
             // Not /v1/recap: that answer can be 6 hours old, so the year would show less than the week.
             val dto = cloud.json.decodeFromJsonElement(CloudSummary.serializer(), cloud.get("/v1/stats?from=$from&to=$to"))
             dto.toSummary(from, to, monthly)
         }.onFailure { if (it !is CloudSignedOutException) Timber.w(it, "Cloud stats failed; using this phone's copy") }
-            .getOrElse { ListeningStats.summarize(plays(from), from, to, zone, monthly) }
+            .fold({ ListeningStats.bigger(it, onPhone) }, { onPhone })
             .let { if (monthly) ListeningStats.withAccountTotals(it, accountTotals(), zone = zone) else it }
+    }
+
+    /** Every date with music on it. */
+    suspend fun listenedDays(): Set<LocalDate> = withContext(Dispatchers.IO) {
+        plays(LocalDate.of(1970, 1, 1)).filter { it.listenedMs >= ListeningStats.MIN_PLAY_MS }
+            .mapTo(HashSet()) { Instant.ofEpochMilli(it.playedAt).atZone(zone).toLocalDate() }
     }
 
     /** The account's totals since it was made; the last known ones when offline. */

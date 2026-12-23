@@ -12,11 +12,18 @@ import javax.inject.Singleton
 
 @Singleton
 class LeaderboardRepositoryImpl @Inject constructor(
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val cloud: com.watermelon.data.cloud.CloudClient,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags
 ) : LeaderboardRepository {
 
     override suspend fun getGlobalLeaderboard(limit: Int): Result<List<LeaderboardEntry>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (cloudFlags.profileOnCloud()) {
+                return@runCatching cloud.json.decodeFromJsonElement(
+                    kotlinx.serialization.builtins.ListSerializer(LeaderboardRow.serializer()), cloud.get("/v1/leaderboard?limit=$limit")
+                ).map { it.toLeaderboardEntry() }
+            }
             val rows = client.postgrest.from("leaderboard_global")
                 .select {
                     order("rank_position", io.github.jan.supabase.postgrest.query.Order.ASCENDING)

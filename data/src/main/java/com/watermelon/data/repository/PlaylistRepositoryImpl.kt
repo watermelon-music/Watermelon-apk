@@ -427,12 +427,23 @@ class PlaylistRepositoryImpl @Inject constructor(
             }
         }
 
+    /** The copy from before the move: without this, old share links would still open it. Never blocks. */
+    private suspend fun dropOldCopy(playlistId: String) {
+        val me = getUserId() ?: return
+        if (!cloudFlags.supabaseWrites()) return
+        runCatching {
+            client.postgrest.from("playlist_collaborators").delete { filter { eq("playlist_id", playlistId); eq("user_id", me) } }
+            client.postgrest.from("playlists").delete { filter { eq("id", playlistId); eq("user_id", me) } }
+        }.onFailure { Timber.w(it, "Old copy of $playlistId not deleted") }
+    }
+
     override suspend fun deletePlaylist(playlistId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (isPhone(playlistId)) return@withContext runCatching { phonePlaylists.delete(playlistId); Unit }
             // Cloudflare deletes (owner) or leaves (collaborator) and tells the others in one step.
             if (onCloud()) return@withContext runCatching {
                 cloud.delete("/v1/playlists/${enc(playlistId)}")
+                dropOldCopy(playlistId)
                 dropLocal(playlistId)
                 playlistCacheDao.deleteSongsForPlaylist(playlistId)
                 playlistCacheDao.deletePlaylist(playlistId)
@@ -869,6 +880,11 @@ class PlaylistRepositoryImpl @Inject constructor(
 
     override suspend fun getCommunityPlaylists(): Result<List<CommunityPlaylist>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (onCloud()) {
+                return@runCatching cloud.json.decodeFromJsonElement(
+                    kotlinx.serialization.builtins.ListSerializer(CommunityRow.serializer()), cloud.get("/v1/community")
+                ).map { it.toCommunityPlaylist() }
+            }
             // Use the following_feed view which includes creator info and is pre-joined
             val rows = client.postgrest.from("following_feed")
                 .select {
@@ -879,6 +895,7 @@ class PlaylistRepositoryImpl @Inject constructor(
             rows.map { it.toCommunityPlaylist() }
         }.recoverCatching {
             // Fallback to playlists table if following_feed view fails
+            if (onCloud()) throw it
             Timber.w(it, "following_feed query failed, falling back to playlists table")
             client.postgrest.from("playlists")
                 .select {
@@ -894,6 +911,10 @@ class PlaylistRepositoryImpl @Inject constructor(
     override suspend fun likeCommunityPlaylist(playlistId: String): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
             val userId = getUserId() ?: throw IllegalStateException("Not authenticated")
+            if (onCloud()) {
+                cloud.post("/v1/playlists/$playlistId/like", buildJsonObject { })
+                return@runCatching true
+            }
             val base = BuildConfig.WATERMELON_API_URL.removeSuffix("/")
             val url = java.net.URL("$base/api/community/playlists/$playlistId/like")
             val conn = url.openConnection() as java.net.HttpURLConnection
@@ -931,6 +952,13 @@ class PlaylistRepositoryImpl @Inject constructor(
                     Timber.e(e, "fetchPlaylistSongs failed for $url")
                 }
                 addSongsToPlaylist(newPlaylist.id, songs.getOrNull().orEmpty())
+            } else if (onCloud()) {
+                addSongsToPlaylist(newPlaylist.id, getPlaylistById(playlist.id).getOrThrow().songs.map {
+                    Song(
+                        id = it.songId, title = it.title, artistId = it.artist, artistName = it.artist, albumId = null, albumName = null,
+                        durationMs = 0L, coverUrl = it.coverUrl, audioUrl = it.audioUrl, genre = "", releaseDate = ""
+                    )
+                })
             } else if (!playlist.id.startsWith("demo_")) {
                 val songs = runCatching {
                     client.postgrest.from("playlist_songs")
@@ -1266,6 +1294,31 @@ class PlaylistRepositoryImpl @Inject constructor(
         createdAt = kotlin.runCatching { java.time.Instant.parse(created_at ?: "").toEpochMilli() }.getOrDefault(System.currentTimeMillis()),
         updatedAt = kotlin.runCatching { java.time.Instant.parse(updated_at ?: "").toEpochMilli() }.getOrDefault(System.currentTimeMillis())
     )
+}
+
+@kotlinx.serialization.Serializable
+private data class CommunityRow(
+    val id: String,
+    val user_id: String,
+    val name: String,
+    val description: String? = null,
+    val cover_url: String? = null,
+    val tags: List<String> = emptyList(),
+    val like_count: Long = 0,
+    val song_count: Int = 0,
+    val creator_name: String? = null,
+    val creator_username: String? = null,
+    val created_at: String? = null,
+    val updated_at: String? = null
+) {
+    fun toCommunityPlaylist() = CommunityPlaylist(
+        id = id, name = name, description = description, coverUrl = cover_url, ownerId = user_id,
+        creatorDisplayName = creator_name ?: creator_username ?: "", tags = tags, likeCount = like_count, songCount = song_count, isPublic = true,
+        createdAt = millis(created_at), updatedAt = millis(updated_at)
+    )
+
+    private fun millis(t: String?) =
+        t?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: System.currentTimeMillis()
 }
 
 @kotlinx.serialization.Serializable

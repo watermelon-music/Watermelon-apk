@@ -15,13 +15,22 @@ import javax.inject.Singleton
 
 @Singleton
 class ProfileStatsRepositoryImpl @Inject constructor(
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val cloudFlags: com.watermelon.data.cloud.CloudFlags,
+    private val cloudProfile: com.watermelon.data.cloud.CloudProfile,
+    // Provider: ListeningRepository reads these stats too.
+    private val listening: javax.inject.Provider<com.watermelon.data.listening.ListeningRepository>
 ) : ProfileStatsRepository {
 
     override suspend fun getProfileStats(): Result<ProfileStats> = withContext(Dispatchers.IO) {
         runCatching {
             val userId = client.auth.currentUserOrNull()?.id
                 ?: throw IllegalStateException("Not signed in")
+            if (cloudFlags.profileOnCloud()) {
+                // Cloudflare counts what the phone has uploaded, so send the newest plays first.
+                listening.get().upload()
+                return@runCatching cloudProfile.get().stats()
+            }
             val row = client.postgrest.from("profiles")
                 .select {
                     filter { eq("id", userId) }
@@ -36,6 +45,7 @@ class ProfileStatsRepositoryImpl @Inject constructor(
         runCatching {
             val userId = client.auth.currentUserOrNull()?.id
                 ?: throw IllegalStateException("Not signed in")
+            if (cloudFlags.profileOnCloud()) return@runCatching cloudProfile.get().badges()
             val rows = client.postgrest.from("user_achievements")
                 .select {
                     filter { eq("user_id", userId) }

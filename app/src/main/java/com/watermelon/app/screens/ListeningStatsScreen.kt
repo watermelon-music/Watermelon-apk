@@ -213,6 +213,13 @@ private fun MinutesCard(title: String, s: ListeningSummary, refreshing: Boolean)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("${s.plays}", "plays"); Chip("${s.uniqueSongs}", "songs"); Chip("${s.uniqueArtists}", "artists")
             }
+            s.older?.let { older ->
+                Text(
+                    "Plays, songs and artists are saved since ${older.songsFrom.format(DateTimeFormatter.ofPattern("d MMMM"))}. " +
+                        "Before that only your total time was kept (%,d plays on the leaderboard).".format(older.entries),
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp)
+                )
+            }
             if (refreshing) Text("Updating…", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }
@@ -372,7 +379,7 @@ private fun Highlights(s: ListeningSummary) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Tile(Icons.Default.LocalFireDepartment, "${s.longestStreak} days", "Longest streak", Color(0xFFFF7A59), Modifier.weight(1f))
-            Tile(Icons.Default.Today, "${s.activeDays}", "Days with music", Rind, Modifier.weight(1f))
+            Tile(Icons.Default.Today, "${s.activeDays}", s.older?.let { "Days with music since ${it.songsFrom.format(DateTimeFormatter.ofPattern("d MMM"))}" } ?: "Days with music", Rind, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Tile(Icons.Default.Explore, s.listenerType, "${s.discoveryShare}% new songs", Color(0xFF7C7CFF), Modifier.weight(1f))
@@ -422,7 +429,7 @@ private fun Empty(title: String) {
 private fun shareText(title: String, s: ListeningSummary): Intent {
     val text = buildString {
         append("My Watermelon listening · $title\n")
-        append("${s.minutes} minutes · ${s.plays} plays\n")
+        append(if (s.older == null) "${s.minutes} minutes · ${s.plays} plays\n" else "${s.minutes} minutes\n")
         s.topArtists.firstOrNull()?.let { append("Top artist: ${it.name}\n") }
         s.topSongs.firstOrNull()?.let { append("On repeat: ${it.title} – ${it.artist}\n") }
         s.dayPart?.let { append("I'm a ${it.persona}") }

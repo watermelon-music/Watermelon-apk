@@ -67,4 +67,27 @@ class ListeningStatsTest {
         assertEquals(30_000L, merged[0].listenedMs)
         assertEquals(10_000L, merged[1].listenedMs)
     }
+
+    @Test
+    fun `account totals fill in the part of the year without a song list`() {
+        val from = LocalDate.parse("2026-01-01"); val to = LocalDate.parse("2026-12-31")
+        val year = ListeningStats.summarize(plays.filter { it.songId != "old" }, from, to, zone, monthly = true)
+        val totals = AccountTotals(minutes = 660, entries = 3329, longestStreak = 13, since = LocalDate.parse("2026-06-28"))
+        val today = LocalDate.parse("2026-12-26")
+        fun with(t: AccountTotals?, on: LocalDate = today) = ListeningStats.withAccountTotals(year, t, on, zone)
+
+        val s = with(totals)
+        assertEquals(660, s.minutes)
+        assertEquals(13, s.longestStreak)
+        assertEquals(OlderListening(LocalDate.parse("2026-12-21"), 3329), s.older)
+        assertEquals("songs stay as they were", year.topSongs, s.topSongs)
+
+        assertEquals("nothing is missing", year, with(totals.copy(minutes = year.minutes + 5)))
+        assertEquals("offline, never loaded", year, with(null))
+        assertEquals("total covers more than this year", year, with(totals.copy(since = LocalDate.parse("2025-06-28"))))
+        assertEquals("looking back later", year, with(totals, LocalDate.parse("2027-03-01")))
+        assertEquals(660, with(totals, LocalDate.parse("2027-01-01")).minutes)
+        val month = ListeningStats.summarize(plays, LocalDate.parse("2026-12-01"), to, zone)
+        assertEquals(month, ListeningStats.withAccountTotals(month, totals, today, zone))
+    }
 }

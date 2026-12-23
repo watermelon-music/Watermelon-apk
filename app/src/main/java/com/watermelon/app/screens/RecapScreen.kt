@@ -125,8 +125,9 @@ private fun Stories(year: Int, s: ListeningSummary, images: Map<String, String>,
             s.topArtists.firstOrNull()?.let { top -> add(Sunset to { a -> TopArtistSlide(top.name, images[top.name] ?: top.coverUrl, top.minutes, top.plays, a) }) }
             if (s.topArtists.size >= 3) add(Night to { a -> TopListSlide("Your top artists", s.topArtists.take(5).map { Triple(it.name, "${it.minutes} min", images[it.name] ?: it.coverUrl) }, true, a) })
             s.topSongs.firstOrNull()?.let { top -> add(Flesh to { a -> TopSongSlide(top.title, top.artist, top.coverUrl, top.plays, a) }) }
-            if (s.topSongs.size >= 3) add(Crimson to { a -> TopListSlide("Your top songs", s.topSongs.take(5).map { Triple(it.title, "${it.artist} · ${it.plays} plays", it.coverUrl) }, false, a) })
-            add(Rind to { a -> MonthsSlide(s, a) })
+            if (s.topSongs.size >= 3) add(Crimson to { a -> TopListSlide("Your top songs", s.topSongs.take(5).map { Triple(it.title, "${it.artist} · ${playsText(it.plays)}", it.coverUrl) }, false, a) })
+            // Older listening has no dates, so its months can't be compared.
+            if (s.older == null) add(Rind to { a -> MonthsSlide(s, a) })
             s.dayPart?.let { add(Night to { a -> PersonaSlide(s, a) }) }
             add(Sunset to { a -> MomentsSlide(s, a) })
             add(Seeds to { a -> SummarySlide(year, s, images[s.topArtists.firstOrNull()?.name] ?: s.topArtists.firstOrNull()?.coverUrl, a, onClose) })
@@ -247,6 +248,8 @@ private fun IntroSlide(year: Int, active: Boolean) {
     }
 }
 
+private fun playsText(n: Int) = if (n == 1) "1 play" else "%,d plays".format(n)
+
 @Composable
 private fun MinutesSlide(s: ListeningSummary, active: Boolean) {
     val minutes by animateIntAsState(if (active) s.minutes else 0, tween(2200, easing = FastOutSlowInEasing), label = "m")
@@ -265,7 +268,12 @@ private fun MinutesSlide(s: ListeningSummary, active: Boolean) {
                 }
             )
         }
-        Reveal(active, 2000) { Small("${s.plays} plays · ${s.uniqueSongs} songs · ${s.uniqueArtists} artists") }
+        val older = s.older
+        if (older == null) Reveal(active, 2000) { Small("${playsText(s.plays)} · ${s.uniqueSongs} songs · ${s.uniqueArtists} artists") }
+        else {
+            Reveal(active, 2000) { Small("%,d plays on the leaderboard.".format(older.entries)) }
+            Reveal(active, 2300) { Small("Your songs and artists are saved since ${older.songsFrom.format(DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH))}, so the next slides start there.") }
+        }
     }
 }
 
@@ -287,7 +295,7 @@ private fun TopArtistSlide(name: String, image: String?, minutes: Int, plays: In
         Photo(image, Icons.Default.Person, Modifier.size(230.dp).scale(scale).clip(CircleShape))
         Spacer(Modifier.height(24.dp))
         Reveal(active, 700) { Big(name, 40, TextAlign.Center) }
-        Reveal(active, 1100) { Small("%,d minutes · %,d plays".format(minutes, plays), TextAlign.Center) }
+        Reveal(active, 1100) { Small("%,d minutes · %s".format(minutes, playsText(plays)), TextAlign.Center) }
     }
 }
 
@@ -317,7 +325,7 @@ private fun TopListSlide(title: String, rows: List<Triple<String, String, String
 private fun TopSongSlide(title: String, artist: String, cover: String?, plays: Int, active: Boolean) {
     val spin = rememberInfiniteTransition(label = "vinyl").animateFloat(0f, 360f, infiniteRepeatable(tween(8000, easing = LinearEasing)), label = "v")
     Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Reveal(active, 100) { Small("The song you couldn't stop playing", TextAlign.Center) }
+        Reveal(active, 100) { Small(if (plays == 1) "Your top song" else "The song you couldn't stop playing", TextAlign.Center) }
         Spacer(Modifier.height(22.dp))
         Reveal(active, 250) {
             // Cover as a spinning record.
@@ -330,7 +338,7 @@ private fun TopSongSlide(title: String, artist: String, cover: String?, plays: I
         Spacer(Modifier.height(24.dp))
         Reveal(active, 700) { Big(title, 34, TextAlign.Center) }
         Reveal(active, 900) { Small(artist, TextAlign.Center) }
-        Reveal(active, 1300) { Small("Played $plays times", TextAlign.Center) }
+        Reveal(active, 1300) { Small(if (plays == 1) "Played once" else "Played %,d times".format(plays), TextAlign.Center) }
     }
 }
 
@@ -390,14 +398,14 @@ private fun MomentsSlide(s: ListeningSummary, active: Boolean) {
     SlideColumn {
         Reveal(active, 100) { Small("Your longest streak") }
         Reveal(active, 300) { Big("$streak days", 60) }
-        Reveal(active, 500) { Small("of music in a row, and ${s.activeDays} days with music this year.") }
+        Reveal(active, 500) { Small(if (s.older == null) "of music in a row, and ${s.activeDays} days with music this year." else "of music in a row.") }
         Spacer(Modifier.height(30.dp))
         s.busiestDay?.let { day ->
-            Reveal(active, 1100) { Small("Your biggest day") }
+            Reveal(active, 1100) { Small(s.older?.let { "Your biggest day since ${it.songsFrom.format(fmt)}" } ?: "Your biggest day") }
             Reveal(active, 1300) { Big(day.format(fmt), 40) }
             Reveal(active, 1500) { Small("${s.busiestDayMinutes} minutes of music in one day.") }
         }
-        s.firstPlay?.let { first ->
+        s.firstPlay?.takeIf { s.older == null }?.let { first ->
             Spacer(Modifier.height(24.dp))
             Reveal(active, 2000) { Small("Your first song of the year: \"${first.title}\"") }
         }

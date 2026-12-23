@@ -19,4 +19,5 @@ data class ProfileStatsRow(
     val liked_songs_count: Int = 0,
     val top_genre: String? = null,
     val top_artist: String? = null,
+    val created_at: String? = null,
 )

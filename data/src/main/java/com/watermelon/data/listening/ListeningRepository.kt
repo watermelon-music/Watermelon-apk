@@ -37,6 +37,7 @@ class ListeningRepository @Inject constructor(
     private val authRepository: AuthRepository,
     private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
     private val artistRepository: ArtistRepository,
+    private val profileStats: com.watermelon.domain.repository.ProfileStatsRepository,
     private val activity: ActivityLog
 ) {
     private val mutex = Mutex()
@@ -124,12 +125,24 @@ class ListeningRepository @Inject constructor(
     suspend fun summary(from: LocalDate, to: LocalDate, monthly: Boolean): ListeningSummary = withContext(Dispatchers.IO) {
         upload()
         runCatching {
-            val path = if (monthly && from.dayOfYear == 1 && to == from.withDayOfYear(from.lengthOfYear()))
-                "/v1/recap?year=${from.year}" else "/v1/stats?from=$from&to=$to"
-            val dto = cloud.json.decodeFromJsonElement(CloudSummary.serializer(), cloud.get(path))
+            // Not /v1/recap: that answer can be 6 hours old, so the year would show less than the week.
+            val dto = cloud.json.decodeFromJsonElement(CloudSummary.serializer(), cloud.get("/v1/stats?from=$from&to=$to"))
             dto.toSummary(from, to, monthly)
         }.onFailure { if (it !is CloudSignedOutException) Timber.w(it, "Cloud stats failed; using this phone's copy") }
             .getOrElse { ListeningStats.summarize(plays(from), from, to, zone, monthly) }
+            .let { if (monthly) ListeningStats.withAccountTotals(it, accountTotals(), zone = zone) else it }
+    }
+
+    /** The account's totals since it was made; the last known ones when offline. */
+    private suspend fun accountTotals(): AccountTotals? {
+        val key = "account_totals_${authRepository.getCurrentUserId() ?: return null}"
+        profileStats.getProfileStats().getOrNull()?.let { p ->
+            val since = p.memberSince ?: return null
+            logPrefs.edit().putString(key, "${p.minutesListened.toInt()},${p.songsPlayed},${p.longestStreak},$since").apply()
+        }
+        return logPrefs.getString(key, null)?.split(',')?.let { (minutes, entries, streak, since) ->
+            AccountTotals(minutes.toInt(), entries.toInt(), streak.toInt(), LocalDate.parse(since))
+        }
     }
 
     /** After a reinstall / on a new phone: brings the cloud history back into the phone's log, once. */

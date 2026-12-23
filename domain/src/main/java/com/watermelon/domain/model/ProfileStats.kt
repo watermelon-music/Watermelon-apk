@@ -15,4 +15,6 @@ data class ProfileStats(
     val likedSongsCount: Int = 0,
     val topGenre: String? = null,
     val topArtist: String? = null,
+    /** When the account was made; the totals above count from then. */
+    val memberSince: java.time.LocalDate? = null,
 )

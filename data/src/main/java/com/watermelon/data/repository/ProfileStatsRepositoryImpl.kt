@@ -61,6 +61,7 @@ class ProfileStatsRepositoryImpl @Inject constructor(
         likedSongsCount = liked_songs_count,
         topGenre = top_genre,
         topArtist = top_artist,
+        memberSince = created_at?.let { runCatching { java.time.OffsetDateTime.parse(it).toLocalDate() }.getOrNull() },
     )
 
     private fun AchievementRow.toAchievementBadge() = AchievementBadge(

@@ -49,7 +49,9 @@ data class ListeningSummary(
     /** % of minutes that went to the top 5 artists (0..100). */
     val topFiveArtistShare: Int,
     /** % of songs played only once: high = explorer, low = loyal. */
-    val discoveryShare: Int
+    val discoveryShare: Int,
+    /** Set when part of [minutes] is older than the song-by-song history. */
+    val older: OlderListening? = null
 ) {
     val isEmpty: Boolean get() = plays == 0
     val hasEnoughForRecap: Boolean get() = plays >= 5 && minutes >= 10
@@ -60,7 +62,35 @@ data class ListeningSummary(
     }
 }
 
+/** Account totals kept by the leaderboard since [since]; there is no song list behind them. */
+data class AccountTotals(val minutes: Int, val entries: Int, val longestStreak: Int, val since: LocalDate)
+
+/** Songs, artists and days are known only from [songsFrom]. [entries] is the leaderboard's own count. */
+data class OlderListening(val songsFrom: LocalDate, val entries: Int)
+
 object ListeningStats {
+
+    /**
+     * Adds the account's totals to a year whose song-by-song history starts late, so time listened
+     * before that isn't missing. Only for the current year (or the one that just ended) and only
+     * when the whole total belongs to it.
+     */
+    fun withAccountTotals(s: ListeningSummary, totals: AccountTotals?, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): ListeningSummary {
+        val year = s.from.year
+        val wholeYear = s.from.dayOfYear == 1 && s.to == s.from.withDayOfYear(s.from.lengthOfYear())
+        val stillThatYear = today.year == year || today == LocalDate.of(year + 1, 1, 1)
+        if (totals == null || !wholeYear || !stillThatYear || totals.since.year != year) return s
+        // The two are counted differently; a few minutes apart is not missing history.
+        if (totals.minutes - s.minutes < MISSING_MINUTES) return s
+        val songsFrom = s.firstPlay?.takeIf { it.playedAt > 0 }?.let { Instant.ofEpochMilli(it.playedAt).atZone(zone).toLocalDate() } ?: today
+        return s.copy(
+            minutes = totals.minutes,
+            longestStreak = maxOf(s.longestStreak, totals.longestStreak),
+            older = OlderListening(songsFrom, totals.entries)
+        )
+    }
+
+    private const val MISSING_MINUTES = 15
 
     /**
      * Joins the pieces of one play: older builds saved a song as 0 s + 10 s + 10 s ... rows.

@@ -97,7 +97,7 @@ fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: (() -> Unit)?, modifier: Mod
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Top artists, top songs, minutes, your listening personality and more, made on your phone.",
+                "Top artists, top songs, minutes, your listening personality and more.",
                 color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.bodyMedium
             )
             Spacer(Modifier.height(14.dp))

@@ -78,10 +78,10 @@ fun MiniPlayerContent(
                 interactionSource = remember { MutableInteractionSource() }
             ),
         shape = RoundedCornerShape(20.dp),
-        // Translucent so the list behind the floating mini-player stays visible. No elevation:
+        // Nearly solid so text behind it can't mix with the song title. No elevation:
         // a shadow under a see-through card shows up as a dark rectangle.
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)
         ),
         border = androidx.compose.foundation.BorderStroke(
             1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)

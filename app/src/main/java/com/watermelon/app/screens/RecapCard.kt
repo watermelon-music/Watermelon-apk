@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: (() -> Unit)?, modifier: Modifier = Modifier) {
-    // Outside 1 Dec – 1 Jan the Recap is hidden; where stats are offered, a small stats card stays.
+    // Outside 15 Dec – 1 Jan the Recap is hidden; where stats are offered, a small stats card stays.
     if (!RecapViewModel.isRecapSeason()) {
         onOpenStats?.let { StatsOnlyCard(it, modifier) }
         return

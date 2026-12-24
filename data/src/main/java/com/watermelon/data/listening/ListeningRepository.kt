@@ -134,6 +134,25 @@ class ListeningRepository @Inject constructor(
             .let { if (monthly) ListeningStats.withAccountTotals(it, accountTotals(), zone = zone) else it }
     }
 
+    /**
+     * The year's Recap. The cloud makes it once and keeps it, so it stays the same on every device;
+     * a copy is kept here for when there is no internet.
+     */
+    suspend fun recap(year: Int): ListeningSummary = withContext(Dispatchers.IO) {
+        val from = LocalDate.of(year, 1, 1)
+        val to = LocalDate.of(year, 12, 31)
+        val key = "recap_${authRepository.getCurrentUserId()}_$year"
+        fun read(text: String) = cloud.json.decodeFromString(CloudSummary.serializer(), text).toSummary(from, to, monthly = true)
+        logPrefs.getString(key, null)?.let { kept -> runCatching { read(kept) }.getOrNull()?.let { return@withContext it } }
+        upload()
+        runCatching {
+            val answer = cloud.get("/v1/recap?year=$year")
+            if (!cloud.json.decodeFromJsonElement(CloudSummary.serializer(), answer).final) null
+            else answer.toString().let { text -> read(text).also { logPrefs.edit().putString(key, text).apply() } }
+        }.onFailure { if (it !is CloudSignedOutException) Timber.w(it, "Cloud Recap failed; using this phone's copy") }
+            .getOrNull() ?: summary(from, to, monthly = true)
+    }
+
     /** Every date with music on it. */
     suspend fun listenedDays(): Set<LocalDate> = withContext(Dispatchers.IO) {
         plays(LocalDate.of(1970, 1, 1)).filter { it.listenedMs >= ListeningStats.MIN_PLAY_MS }
@@ -258,7 +277,11 @@ class ListeningRepository @Inject constructor(
         val busiest_day: CloudBusiest? = null,
         val first_song: CloudFirst? = null,
         val top_five_artist_share: Int = 0,
-        val discovery_share: Int = 0
+        val discovery_share: Int = 0,
+        /** Recap only: some listening is older than the song list. */
+        val older: Boolean = false,
+        /** Recap only: these numbers don't change any more. */
+        val final: Boolean = false
     ) {
         fun toSummary(from: LocalDate, to: LocalDate, monthly: Boolean): ListeningSummary {
             fun part(s: String?) = when (s) {
@@ -268,6 +291,9 @@ class ListeningRepository @Inject constructor(
             val perDay = days.associate { it.day to it.minutes }
             val buckets = if (monthly) (0 until 12).map { months.getOrElse(it) { 0 } }
                 else generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }.map { perDay[it.toString()] ?: 0 }.toList()
+            val first = first_song?.let { f ->
+                Play(f.song_id, f.title, f.artist, f.cover_url, 0, f.at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0)
+            }
             return ListeningSummary(
                 from = from, to = to, minutes = minutes, plays = plays, uniqueSongs = unique_songs, uniqueArtists = unique_artists,
                 activeDays = active_days, longestStreak = longest_streak,
@@ -278,11 +304,10 @@ class ListeningRepository @Inject constructor(
                 dayPartShare = DayPart.values().associateWith { p -> day_part_share[p.name.lowercase()] ?: 0 },
                 busiestDay = busiest_day?.let { runCatching { LocalDate.parse(it.day) }.getOrNull() },
                 busiestDayMinutes = busiest_day?.minutes ?: 0,
-                firstPlay = first_song?.let { f ->
-                    Play(f.song_id, f.title, f.artist, f.cover_url, 0, f.at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0)
-                },
+                firstPlay = first,
                 topFiveArtistShare = top_five_artist_share,
-                discoveryShare = discovery_share
+                discoveryShare = discovery_share,
+                older = if (older) OlderListening(ListeningStats.songsFrom(first)) else null
             )
         }
     }

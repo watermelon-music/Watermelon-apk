@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import com.watermelon.core.designsystem.animation.ShimmerCard
 import com.watermelon.core.designsystem.component.WatermelonEmptyState
 import com.watermelon.core.designsystem.component.WatermelonSectionHeader
@@ -474,10 +475,20 @@ private fun StationLogo(station: RadioStation, size: Int) {
         SubcomposeAsyncImage(
             model = favicon,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size.dp).clip(shape).background(Color.White),
+            modifier = Modifier.size(size.dp),
             loading = { fallback() },
-            error = { fallback() }
+            error = { fallback() },
+            success = { shown ->
+                val width = shown.result.drawable.intrinsicWidth
+                // Many stations only have a 32 px logo; stretched it is a blur, so the coloured tile stays.
+                when {
+                    width in 1 until 64 -> fallback()
+                    size > 80 && width in 64 until 250 -> Box(Modifier.size(size.dp).clip(shape).background(Color.White), contentAlignment = Alignment.Center) {
+                        this@SubcomposeAsyncImage.SubcomposeAsyncImageContent(Modifier.size((size * 0.6f).dp), contentScale = ContentScale.Fit)
+                    }
+                    else -> SubcomposeAsyncImageContent(Modifier.size(size.dp).clip(shape).background(Color.White), contentScale = ContentScale.Crop)
+                }
+            }
         )
     }
 }

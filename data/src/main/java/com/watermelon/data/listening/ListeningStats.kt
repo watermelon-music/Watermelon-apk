@@ -80,15 +80,18 @@ object ListeningStats {
         val wholeYear = s.from.dayOfYear == 1 && s.to == s.from.withDayOfYear(s.from.lengthOfYear())
         val stillThatYear = today.year == year || today == LocalDate.of(year + 1, 1, 1)
         if (totals == null || !wholeYear || !stillThatYear || totals.since.year != year) return s
-        val songsFrom = s.firstPlay?.takeIf { it.playedAt > 0 }?.let { Instant.ofEpochMilli(it.playedAt).atZone(zone).toLocalDate() } ?: today
         return s.copy(
             minutes = maxOf(s.minutes, totals.minutes),
             plays = maxOf(s.plays, totals.entries),
             longestStreak = maxOf(s.longestStreak, totals.longestStreak),
             // The two are counted differently; a few minutes apart is not missing history.
-            older = if (totals.minutes - s.minutes < MISSING_MINUTES) null else OlderListening(songsFrom)
+            older = if (totals.minutes - s.minutes < MISSING_MINUTES) null else OlderListening(songsFrom(s.firstPlay, today, zone))
         )
     }
+
+    /** The day the song-by-song history starts. */
+    fun songsFrom(first: Play?, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): LocalDate =
+        first?.takeIf { it.playedAt > 0 }?.let { Instant.ofEpochMilli(it.playedAt).atZone(zone).toLocalDate() } ?: today
 
     private const val MISSING_MINUTES = 15
 

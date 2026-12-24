@@ -37,3 +37,9 @@ data class BackendVerifyPaymentResponse(
     val success: Boolean,
     val message: String?
 )
+
+/** The server's own words for a refusal, e.g. "You already have Premium."; null for anything else. */
+fun Throwable.serverMessage(): String? {
+    val body = (this as? retrofit2.HttpException)?.response()?.errorBody()?.string() ?: return null
+    return runCatching { org.json.JSONObject(body).getString("message") }.getOrNull()
+}

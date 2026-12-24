@@ -61,9 +61,6 @@ val PremiumRedDark = Color(0xFFFF6F61)
 val PremiumDarkSurface = Color(0xFF1E1E1E)
 val PremiumBlack = Color(0xFF0F0F0F)
 
-/** Flip to true when paid plans launch; until then non-premium users see "Coming soon". */
-private const val PREMIUM_PURCHASES_ENABLED = false
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PremiumScreen(
@@ -117,10 +114,8 @@ fun PremiumScreen(
 
                 if (isPremium) {
                     PremiumActiveContent(planExpiresAt)
-                } else if (PREMIUM_PURCHASES_ENABLED) {
-                    SubscriptionPlansContent(viewModel, onStartCheckout)
                 } else {
-                    PremiumComingSoonContent()
+                    SubscriptionPlansContent(viewModel, onStartCheckout)
                 }
             }
 
@@ -133,59 +128,6 @@ fun PremiumScreen(
                     contentDescription = "Back",
                     tint = Color.White
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PremiumComingSoonContent() {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(PremiumRed)
-                .padding(horizontal = 14.dp, vertical = 6.dp)
-        ) {
-            Text("COMING SOON", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        }
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = "Watermelon Premium",
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            color = Color.White,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "We're getting Premium ready. Everything in Watermelon stays free until then.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White.copy(alpha = 0.75f),
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(28.dp))
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = PremiumDarkSurface.copy(alpha = 0.85f))
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    "What's coming",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                listOf("Ad-free listening", "More playlists", "Offline playback", "Exclusive themes").forEach { feature ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PremiumRed, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(feature, color = Color.White, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
             }
         }
     }
@@ -217,7 +159,7 @@ private fun SubscriptionPlansContent(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Enjoy ad-free, unlimited high fidelity music. Unlock all premium features immediately.",
+            text = "Music without ads. Pay once by UPI, card or net banking; it ends by itself and never renews.",
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.9f),
             textAlign = TextAlign.Center,
@@ -358,9 +300,9 @@ private fun YearlyPlanCard(isLoading: Boolean, onSelect: () -> Unit) {
                 Spacer(modifier = Modifier.height(16.dp))
                 
                 val features = listOf(
-                    "Ad-free experience",
-                    "Unlimited playlists",
-                    "Offline playback"
+                    "No ads for 365 days",
+                    "One payment, no auto-renewal",
+                    "Supports Watermelon"
                 )
                 
                 features.forEach { feature ->
@@ -455,8 +397,8 @@ private fun MonthlyPlanCard(isLoading: Boolean, onSelect: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
             
             val features = listOf(
-                "Completely ad-free",
-                "Unlimited skips"
+                "No ads for 30 days",
+                "One payment, no auto-renewal"
             )
             
             features.forEach { feature ->
@@ -522,8 +464,8 @@ private fun PremiumActiveContent(planExpiresAt: String?) {
                 val month = months.getOrNull(monthStr.toIntOrNull() ?: 0) ?: monthStr
                 "$month $day, $year"
             } else planExpiresAt.split("T")[0]
-        } else "Unknown Date"
-    } catch (e: Exception) { planExpiresAt?.split("T")?.get(0) ?: "Unknown Date" }
+        } else "No end date"
+    } catch (e: Exception) { planExpiresAt?.split("T")?.get(0) ?: "No end date" }
 
     Column(
         modifier = Modifier

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.watermelon.data.remote.payments.BackendCreateOrderRequest
 import com.watermelon.data.remote.payments.BackendVerifyPaymentRequest
 import com.watermelon.data.remote.payments.PaymentApi
+import com.watermelon.data.remote.payments.serverMessage
 import com.watermelon.domain.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -81,9 +82,8 @@ class PremiumViewModel @Inject constructor(
                     _error.value = response.message ?: "Unable to start payment. Please try again."
                 }
             } catch (e: Exception) {
-                val errorMsg = e.message ?: "Unknown error"
-                Timber.e(e, "Backend API Create order failed: $errorMsg")
-                _error.value = "Payment service unavailable. Check your connection and try again. ($errorMsg)"
+                Timber.e(e, "Backend API Create order failed")
+                _error.value = e.serverMessage() ?: "Payment service unavailable. Check your connection and try again. Nothing was charged."
             } finally {
                 _isLoading.value = false
             }
@@ -112,7 +112,7 @@ class PremiumViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 Timber.e(e, "Payment verification failed")
-                _error.value = "Payment verification failed. Please try again."
+                _error.value = e.serverMessage()?.let { "Your payment isn't confirmed yet. $it" } ?: "Payment verification failed. Please try again."
             } finally {
                 _isLoading.value = false
             }

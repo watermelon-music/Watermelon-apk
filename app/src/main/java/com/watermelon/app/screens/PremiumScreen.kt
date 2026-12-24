@@ -1,66 +1,43 @@
 package com.watermelon.app.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.watermelon.core.designsystem.theme.WatermelonRed
+import com.watermelon.data.remote.payments.BackendPlan
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 
-val PremiumRed = WatermelonRed
-val PremiumRedDark = Color(0xFFFF6F61)
-val PremiumDarkSurface = Color(0xFF1E1E1E)
-val PremiumBlack = Color(0xFF0F0F0F)
-
+/** The user's plan, or the plans to buy. Paying happens on Cashfree's page in the browser. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PremiumScreen(
@@ -68,596 +45,206 @@ fun PremiumScreen(
     onBack: () -> Unit = {},
     onStartCheckout: (orderId: String, amountPaise: Int, planLabel: String) -> Unit = { _, _, _ -> }
 ) {
-    val isPremium by viewModel.isPremium.collectAsState()
-    val planExpiresAt by viewModel.planExpiresAt.collectAsState()
+    val ready by viewModel.isReady.collectAsStateWithLifecycle()
+    val isPremium by viewModel.isPremium.collectAsStateWithLifecycle()
+    val expiresAt by viewModel.planExpiresAt.collectAsStateWithLifecycle()
+    val plans by viewModel.plans.collectAsStateWithLifecycle()
+    val busy by viewModel.isLoading.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val pending by viewModel.pendingOrderId.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) { viewModel.loadPlans() }
+    // Back from the payment page: see by itself whether it was paid.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.pendingOrderId.value?.let { viewModel.verifyPayment(it, quiet = true) } }
+
+    val list = plans?.getOrNull().orEmpty()
+    var chosenId by rememberSaveable { mutableStateOf<String?>(null) }
+    val chosen = list.firstOrNull { it.id == chosenId } ?: list.firstOrNull()
 
     Scaffold(
-        containerColor = PremiumBlack
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {},
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, navigationIconContentColor = MaterialTheme.colorScheme.onBackground)
+            )
+        },
+        bottomBar = {
+            if (ready && !isPremium && pending == null && chosen != null) PayBar(chosen, busy) {
+                viewModel.createOrder(chosen.id) { link -> onStartCheckout(link, chosen.amount, chosen.title) }
+            }
+        }
     ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            // New Watermelon Sky Background
-            coil.compose.AsyncImage(
-                model = "https://lh3.googleusercontent.com/aida-public/AB6AXuDV1fl35BqPJLlVDNktYqyjZUS3W0aVyrMLky79o_w01oLBjQ7zy_ipfyVAp1vUGxFACa0uSv4KRkbfc4U7Ww13woh8htI3pkaRJnNg3qsp9gDBbsMhgoujUb35PlLKVXHc_9YSkNzG-1C0FusrJNBFgrzS4FWvVcNX1mcO0mXPLcsQy_kepX193OwxxfWjs5Zm84zLwsTMI9C8WzEgMKY1y7Lfh800fr4rKDKopYQwQruu4Kg5CRxBqzh5cPZlZRRto58",
-                contentDescription = "Background",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop
-            )
-            
-            // Subtle overlay to ensure text contrast if they are not active
-            if (!isPremium) {
-                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)))
-                AnimatedRedGlowBackground()
-            }
-
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header Branding
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(top = 80.dp, bottom = 64.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Watermelon",
-                        color = PremiumRed,
-                        style = MaterialTheme.typography.displayMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            shadow = androidx.compose.ui.graphics.Shadow(
-                                color = PremiumRed.copy(alpha = 0.5f),
-                                blurRadius = 30f
-                            )
-                        )
-                    )
-                }
-
-                if (isPremium) {
-                    PremiumActiveContent(planExpiresAt)
-                } else {
-                    SubscriptionPlansContent(viewModel, onStartCheckout)
-                }
-            }
-
-            androidx.compose.material3.IconButton(
-                onClick = onBack,
-                modifier = Modifier.padding(8.dp).align(Alignment.TopStart)
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = Color.White
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SubscriptionPlansContent(
-    viewModel: PremiumViewModel,
-    onStartCheckout: (orderId: String, amountPaise: Int, planLabel: String) -> Unit
-) {
-    val error by viewModel.error.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val pendingOrderId by viewModel.pendingOrderId.collectAsState()
-    val scrollState = rememberScrollState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "Upgrade to Premium",
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-            color = Color.White,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Music without ads. Pay once by UPI, card or net banking; it ends by itself and never renews.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.9f),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        
-        if (error != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                shape = RoundedCornerShape(12.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Error",
-                        tint = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = error!!,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-            }
-        }
-        
-        if (pendingOrderId != null) {
-            Spacer(modifier = Modifier.height(24.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "Did you complete the payment?",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = { viewModel.verifyPayment(pendingOrderId!!) },
-                        colors = ButtonDefaults.buttonColors(containerColor = PremiumRed),
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !isLoading
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Verify My Payment", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-        
-        Spacer(modifier = Modifier.height(48.dp))
-
-        // Yearly Plan (Primary)
-        YearlyPlanCard(isLoading) {
-            viewModel.createOrder("yearly") { orderId ->
-                onStartCheckout(orderId, 199, "Yearly Plan")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Monthly Plan
-        MonthlyPlanCard(isLoading) {
-            viewModel.createOrder("monthly") { orderId ->
-                onStartCheckout(orderId, 29, "Monthly Plan")
-            }
-        }
-        
-        Spacer(modifier = Modifier.height(64.dp))
-    }
-}
-
-@Composable
-private fun YearlyPlanCard(isLoading: Boolean, onSelect: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = 2.dp,
-                color = PremiumRed,
-                shape = RoundedCornerShape(16.dp)
-            ),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0x1A1010).copy(alpha = 0.85f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
-    ) {
-        Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            // Badge
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .clip(RoundedCornerShape(50))
-                    .background(PremiumRed)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "BEST VALUE",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-            }
-
-            Column {
-                Text(
-                    text = "Yearly Plan",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = "₹199",
-                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
-                    )
-                    Text(
-                        text = " / year",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.padding(bottom = 4.dp, start = 6.dp)
-                    )
-                }
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                val features = listOf(
-                    "No ads for 365 days",
-                    "One payment, no auto-renewal",
-                    "Supports Watermelon"
-                )
-                
-                features.forEach { feature ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "Included",
-                            tint = PremiumRed,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = feature,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White
-                        )
-                    }
-                }
-                
-                Spacer(modifier = Modifier.height(24.dp))
-                
-                Button(
-                    onClick = onSelect,
-                    enabled = !isLoading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PremiumRed,
-                        disabledContainerColor = PremiumRed.copy(alpha = 0.5f)
-                    )
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Get Yearly Plan",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = Color.Black
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MonthlyPlanCard(isLoading: Boolean, onSelect: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = Color.White.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(16.dp)
-            ),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0x1A1010).copy(alpha = 0.85f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
         Column(
-            modifier = Modifier.padding(16.dp)
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            Text(
-                text = "Monthly Plan",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = Color.White
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = "₹29",
-                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White
-                )
-                Text(
-                    text = " / month",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(bottom = 4.dp, start = 6.dp)
-                )
+            if (!ready) {
+                Waiting()
+                return@Column
             }
-            
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            val features = listOf(
-                "No ads for 30 days",
-                "One payment, no auto-renewal"
-            )
-            
-            features.forEach { feature ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle, // using filled as fallback for check
-                        contentDescription = "Included",
-                        tint = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = feature,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White
-                    )
+            if (isPremium) {
+                ActivePlan(expiresAt)
+                return@Column
+            }
+            Heading("Music without ads", "Premium removes every ad in the phone app. It works with this account on any phone.")
+            error?.let { Notice(it) }
+            pending?.let { order ->
+                PendingPayment(busy, onCheck = { viewModel.verifyPayment(order) }, onForget = viewModel::forgetOrder)
+                return@Column
+            }
+            when {
+                plans == null -> Waiting()
+                chosen == null -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                    Text("Prices can't be loaded right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = viewModel::loadPlans, border = BorderStroke(1.dp, WatermelonRed)) { Text("Try again", color = WatermelonRed) }
                 }
-            }
-            
-            Spacer(modifier = Modifier.height(24.dp))
-            
-            Button(
-                onClick = onSelect,
-                enabled = !isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .border(1.dp, PremiumRed.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent
-                )
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(color = PremiumRed, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Text(
-                        text = "Start Monthly Plan",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = PremiumRed
-                    )
+                else -> {
+                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        list.forEach { plan -> PlanRow(plan, list, plan.id == chosen.id) { chosenId = plan.id } }
+                    }
+                    Included(listOf("No banner ads", "No video ads between songs", "You help keep Watermelon running"))
                 }
             }
         }
     }
 }
 
-@Composable
-private fun PremiumActiveContent(planExpiresAt: String?) {
-    val dateDisplay = try {
-        if (planExpiresAt != null) {
-            val parts = planExpiresAt.split("T")[0].split("-")
-            if (parts.size == 3) {
-                val year = parts[0]
-                val monthStr = parts[1]
-                val day = parts[2]
-                val months = listOf("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-                val month = months.getOrNull(monthStr.toIntOrNull() ?: 0) ?: monthStr
-                "$month $day, $year"
-            } else planExpiresAt.split("T")[0]
-        } else "No end date"
-    } catch (e: Exception) { planExpiresAt?.split("T")?.get(0) ?: "No end date" }
+private val BackendPlan.title get() = if (days >= 365) "Yearly" else "Monthly"
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+/** "Save 42%" against buying the shortest plan again and again; null when it isn't cheaper. */
+private fun BackendPlan.saving(all: List<BackendPlan>): Int? {
+    val short = all.minByOrNull { it.days }?.takeIf { it.days < days } ?: return null
+    val full = short.amount * Math.round(days / 30.4f)
+    return (100 - amount * 100f / full).toInt().takeIf { it > 0 }
+}
+
+@Composable
+private fun Heading(title: String, text: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(com.watermelon.core.designsystem.R.drawable.app_logo), null, Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
+            Spacer(Modifier.width(10.dp))
+            Text("Watermelon Premium", style = MaterialTheme.typography.titleMedium, color = WatermelonRed)
+        }
+        Text(title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun PlanRow(plan: BackendPlan, all: List<BackendPlan>, selected: Boolean, onSelect: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (selected) WatermelonRed.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface)
+            .border(if (selected) 2.dp else 1.dp, if (selected) WatermelonRed else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+            .selectable(selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 18.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Premium Icon container
-        Box(
-            modifier = Modifier
-                .size(112.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.4f))
-                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-                .blur(10.dp)
-        )
-        Box(
-            modifier = Modifier
-                .offset(y = (-112).dp)
-                .size(112.dp)
-                .clip(CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            coil.compose.AsyncImage(
-                model = "https://lh3.googleusercontent.com/aida-public/AB6AXuCGQyGSkYknJoT1DqQLeP7NaeqEgjOpFmJthGto6WxuHOfoOZfSvl6g70hXiyI3wo5Kt0tJD4kYd3bzR1iYJBRollYUUVp_mpzlU-KmFzadSstoAYLfwAyS8O8_1Vml66yQs1WGL7JyNuVbAnpeY0w58B65bFtfp2o7R5WhT-zC5Bh3Jvcr3kWoVfhNcMAJjm5LT5HVAP-IqFgPqhvQuzrjCsn8CQ8U6ynyaOxct4cd5Nl-kAAzo77y2JOICkOFmsEcQJU",
-                contentDescription = "Logo",
-                modifier = Modifier.size(64.dp)
+        RadioButton(selected, null, colors = RadioButtonDefaults.colors(selectedColor = WatermelonRed, unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(plan.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                plan.saving(all)?.let { "${plan.days} days, save $it%" } ?: "${plan.days} days",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        
-        Spacer(modifier = Modifier.height(32.dp))
+        Text("\u20B9${plan.amount}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
 
-        // Status Pill
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.6f))
-                .border(1.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(50))
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val infinite = rememberInfiniteTransition()
-            val alpha by infinite.animateFloat(
-                initialValue = 0.4f,
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                    animation = tween(1000, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                )
-            )
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFF34647).copy(alpha = alpha))
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = "PREMIUM ACTIVE",
-                color = Color(0xFF1A1A1C),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp
-            )
+@Composable
+private fun Included(points: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        points.forEach {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Check, null, tint = WatermelonRed, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(14.dp))
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground)
+            }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = "Access Unlocked",
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-            color = Color(0xFF1A1A1C),
-            letterSpacing = (-0.5).sp
-        )
-        
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "Welcome to the elite circle. Your high-fidelity, ad-free listening experience is ready.",
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-            color = Color(0xFF333333),
-            textAlign = TextAlign.Center,
-            lineHeight = 24.sp,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Details Section
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1A1A1C).copy(alpha = 0.1f)))
-            Spacer(modifier = Modifier.height(32.dp))
+@Composable
+private fun PayBar(plan: BackendPlan, busy: Boolean, onPay: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+            MainButton("Pay \u20B9${plan.amount}", busy, onPay)
             Text(
-                text = "NEXT RENEWAL",
-                color = Color(0xFF1A1A1C).copy(alpha = 0.6f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = dateDisplay,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = Color(0xFF1A1A1C),
-                letterSpacing = 0.5.sp
+                "One payment by UPI, card or net banking. It never renews by itself.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
             )
         }
     }
 }
 
 @Composable
-private fun AnimatedRedGlowBackground() {
-    val infinite = rememberInfiniteTransition(label = "glow")
-    val offset1 by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = tween(8000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow1"
-    )
-    val offset2 by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = tween(10000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow2"
-    )
-    Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .size(350.dp)
-                .align(Alignment.TopStart)
-                .padding(top = (offset1 * 60 + 20).dp, start = (offset1 * 30).dp)
-                .blur(120.dp)
-                .background(PremiumRedDark.copy(alpha = 0.15f), CircleShape)
+private fun MainButton(text: String, busy: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick, Modifier.fillMaxWidth().height(54.dp), enabled = !busy, shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = WatermelonRed, contentColor = Color.White, disabledContainerColor = WatermelonRed.copy(alpha = 0.5f), disabledContentColor = Color.White
         )
-        Box(
-            modifier = Modifier
-                .size(300.dp)
-                .align(Alignment.BottomEnd)
-                .padding(bottom = (offset2 * 60 + 40).dp, end = (offset2 * 30).dp)
-                .blur(100.dp)
-                .background(PremiumRed.copy(alpha = 0.1f), CircleShape)
-        )
-    }
-}
-
-@Composable
-private fun PulsingPremiumIcon() {
-    val infinite = rememberInfiniteTransition(label = "pulse")
-    val scale by infinite.animateFloat(
-        initialValue = 0.95f,
-        targetValue = 1.1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "icon_pulse"
-    )
-    Box(
-        modifier = Modifier
-            .size(140.dp)
-            .scale(scale)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    listOf(PremiumRed.copy(alpha = 0.25f), Color.Transparent)
-                )
-            ),
-        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(90.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(PremiumRed, PremiumRedDark)
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("🍉", fontSize = 42.sp)
-        }
+        if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+        else Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     }
 }
+
+@Composable
+private fun PendingPayment(busy: Boolean, onCheck: () -> Unit, onForget: () -> Unit) {
+    Panel {
+        Text("Did you finish the payment?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            "Premium turns on as soon as Cashfree confirms it. That can take a minute.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(4.dp))
+        MainButton("Check my payment", busy, onCheck)
+        TextButton(onForget, Modifier.fillMaxWidth(), enabled = !busy) { Text("I didn't pay", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun ActivePlan(expiresAt: String?) {
+    val end = runCatching { LocalDate.parse(expiresAt!!.take(10)) }.getOrNull()
+    Heading("Your music has no ads", "Thank you for supporting Watermelon.")
+    Panel {
+        if (end == null) {
+            Text("Premium is on", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text("Your plan has no end date.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            val left = ChronoUnit.DAYS.between(LocalDate.now(), end).coerceAtLeast(0)
+            Text(
+                if (left == 0L) "Ends today" else if (left == 1L) "1 day left" else "$left days left",
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = WatermelonRed
+            )
+            Text(
+                "Active until ${end.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH))}. It ends by itself and never renews; you can buy it again here afterwards.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+    Included(listOf("No banner ads", "No video ads between songs"))
+}
+
+@Composable
+private fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface)
+        .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(20.dp)).padding(20.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp), content = content
+)
+
+@Composable
+private fun Notice(text: String) = Text(
+    text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(WatermelonRed.copy(alpha = 0.14f)).padding(16.dp)
+)
+
+@Composable
+private fun Waiting() = Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), Alignment.Center) { CircularProgressIndicator(color = WatermelonRed) }

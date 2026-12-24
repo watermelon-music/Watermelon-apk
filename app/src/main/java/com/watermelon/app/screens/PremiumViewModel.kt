@@ -3,6 +3,7 @@ package com.watermelon.app.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.watermelon.data.remote.payments.BackendCreateOrderRequest
+import com.watermelon.data.remote.payments.BackendPlan
 import com.watermelon.data.remote.payments.BackendVerifyPaymentRequest
 import com.watermelon.data.remote.payments.PaymentApi
 import com.watermelon.data.remote.payments.serverMessage
@@ -26,6 +27,29 @@ class PremiumViewModel @Inject constructor(
 
     private val _isPremium = MutableStateFlow(false)
     val isPremium: StateFlow<Boolean> = _isPremium.asStateFlow()
+
+    /** Known only once the account is loaded, so the plans don't flash up for a Premium user. */
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
+
+    /** Null while loading; a failure can be tried again with [loadPlans]. */
+    private val _plans = MutableStateFlow<Result<List<BackendPlan>>?>(null)
+    val plans: StateFlow<Result<List<BackendPlan>>?> = _plans.asStateFlow()
+
+    fun loadPlans() {
+        if (_plans.value?.isSuccess == true) return
+        _plans.value = null
+        viewModelScope.launch {
+            _plans.value = try {
+                Result.success(paymentApi.plans().plans.orEmpty().sortedByDescending { it.days }.also { check(it.isNotEmpty()) })
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Prices")
+                Result.failure(e)
+            }
+        }
+    }
 
     private val _planExpiresAt = MutableStateFlow<String?>(null)
     val planExpiresAt: StateFlow<String?> = _planExpiresAt.asStateFlow()
@@ -52,6 +76,7 @@ class PremiumViewModel @Inject constructor(
             authRepository.getCurrentUser().collect { user ->
                 _isPremium.value = user?.plan != null && user.plan != com.watermelon.domain.model.SubscriptionPlan.FREE
                 _planExpiresAt.value = user?.planExpiresAt
+                _isReady.value = true
                 // Only for the account that made the order.
                 if (user != null) _pendingOrderId.value = prefs.getString("order", null).takeIf { prefs.getString("user", null) == user.id }
             }
@@ -62,6 +87,7 @@ class PremiumViewModel @Inject constructor(
         if (_isLoading.value) return
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
+            _error.value = null
             try {
                 val userId = authRepository.getCurrentUserId()
                 val token = authRepository.getCurrentAccessToken()
@@ -90,7 +116,15 @@ class PremiumViewModel @Inject constructor(
         }
     }
 
-    fun verifyPayment(orderId: String) {
+    /** The user says they didn't pay: the plans can be chosen again. */
+    fun forgetOrder() {
+        setPendingOrder(null, null)
+        _error.value = null
+    }
+
+    /** [quiet]: just looking, e.g. when coming back from the payment page; "not paid yet" isn't an error then. */
+    fun verifyPayment(orderId: String, quiet: Boolean = false) {
+        if (_isLoading.value) return
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
@@ -108,11 +142,12 @@ class PremiumViewModel @Inject constructor(
                     _error.value = null
                     setPendingOrder(null, null)
                 } else {
-                    _error.value = "We couldn't confirm your payment. Message: ${response.message}"
+                    if (!quiet) _error.value = response.message ?: "Your payment isn't confirmed yet. Try again in a minute."
                 }
             } catch (e: Exception) {
                 Timber.e(e, "Payment verification failed")
-                _error.value = e.serverMessage()?.let { "Your payment isn't confirmed yet. $it" } ?: "Payment verification failed. Please try again."
+                val why = e.serverMessage()
+                if (!quiet) _error.value = why?.let { "Your payment isn't confirmed yet. $it" } ?: "Couldn't check the payment. Try again in a minute."
             } finally {
                 _isLoading.value = false
             }

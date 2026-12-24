@@ -1,10 +1,15 @@
 package com.watermelon.data.remote.payments
 
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
 
 interface PaymentApi {
+
+    /** What can be bought, with today's prices. */
+    @GET("payments/plans")
+    suspend fun plans(): BackendPlansResponse
 
     // Relative to the configured WATERMELON_API_URL (Retrofit base URL).
     @POST("payments/create-order")
@@ -19,6 +24,11 @@ interface PaymentApi {
         @Body request: BackendVerifyPaymentRequest
     ): BackendVerifyPaymentResponse
 }
+
+data class BackendPlansResponse(val plans: List<BackendPlan>?)
+
+/** [amount] in rupees. */
+data class BackendPlan(val id: String, val amount: Int, val days: Int)
 
 /** The server takes the user from the login and the price from its own list. */
 data class BackendCreateOrderRequest(val plan: String)

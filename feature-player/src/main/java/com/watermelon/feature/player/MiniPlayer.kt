@@ -134,7 +134,7 @@ fun MiniPlayerContent(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
@@ -152,7 +152,7 @@ fun MiniPlayerContent(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(8.dp))
                 if (playingOn == null && (state.isRadioStream || state.currentSongId.isNotBlank())) {
                     IconButton(
                         onClick = onToggleFavorite,

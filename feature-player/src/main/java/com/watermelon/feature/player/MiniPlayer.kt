@@ -73,7 +73,7 @@ fun MiniPlayerContent(
     onNext: () -> Unit,
     onToggleFavorite: () -> Unit = {},
     onDevices: () -> Unit = {},
-    /** Another device is open now: the devices button lights up. */
+    /** Another device is open now; without one there is no devices button. */
     hasDevices: Boolean = false,
     /** The music plays on this other device. */
     playingOn: String? = null
@@ -166,12 +166,12 @@ fun MiniPlayerContent(
                         )
                     }
                 }
-                IconButton(onClick = onDevices, modifier = Modifier.size(32.dp)) {
+                if (hasDevices || playingOn != null) IconButton(onClick = onDevices, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Devices,
                         contentDescription = "Play on another device",
                         modifier = Modifier.size(20.dp),
-                        tint = if (hasDevices || playingOn != null) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        tint = WatermelonRed
                     )
                 }
                 IconButton(

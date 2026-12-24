@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -120,6 +121,9 @@ class DeviceLink(
     fun send(to: String, command: LinkCommand): Boolean =
         send(buildJsonObject { put("t", "cmd"); put("to", to); put("cmd", json.encodeToJsonElement(LinkCommand.serializer(), command)) })
 
+    /** Asks which devices are really still there. */
+    fun check() { send(buildJsonObject { put("t", "check") }) }
+
     private fun send(message: JsonObject) = socket?.send(message.toString()) ?: false
 
     /** Stays until the connection ends; returns why (a WebSocket close code or an HTTP status). */
@@ -135,7 +139,20 @@ class DeviceLink(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { ended.trySend(response?.code ?: 0) }
         })
         try {
-            return ended.receive()
+            return coroutineScope {
+                // Shows that this device is still there; without it the others stop seeing it.
+                val alive = launch {
+                    var last = System.currentTimeMillis()
+                    while (true) {
+                        delay(20_000)
+                        val now = System.currentTimeMillis()
+                        // This device was asleep: the others have stopped seeing it, so connect again.
+                        if (now - last > 40_000) ended.trySend(0) else ws.send("ping")
+                        last = now
+                    }
+                }
+                ended.receive().also { alive.cancel() }
+            }
         } finally {
             over = true
             // Not open yet: close() would wait for it.

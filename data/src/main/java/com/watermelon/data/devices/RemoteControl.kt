@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -58,8 +59,8 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
     val message: StateFlow<String?> = _message.asStateFlow()
     fun clearMessage() { _message.value = null }
 
-    /** The move this device asked for. */
-    private class Move(val token: String, val to: String)
+    /** The move this device asked for; [answered] once the other side has said that it is loading the song. */
+    private class Move(val token: String, val to: String, val with: String) { var answered = false }
     private var move: Move? = null
     private var waiting: Job? = null
     private var taking: Job? = null
@@ -73,9 +74,9 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
             combine(controlling, link.others, link.online) { id, all, on -> on && id != null && all.none { it.id == id } }.distinctUntilChanged().collect { missing ->
                 lost?.cancel()
                 if (missing) lost = scope.launch {
-                    delay(10_000)
+                    delay(5_000)
                     controlling.value = null
-                    _message.value = "The other device is no longer connected"
+                    _message.value = "The other device isn't available any more"
                 }
             }
         }
@@ -103,8 +104,11 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
             }
         }
         if (!sent) { _message.value = "No connection. Check your internet and try again."; return }
-        begin(Move(token, id))
+        begin(Move(token, id, source ?: id))
     }
+
+    /** Before showing the list: devices that vanished without a word disappear from it. */
+    fun check() = link.check()
 
     /** While another device is controlled, chosen songs play there. False: play them here. */
     fun playThere(command: LinkCommand?): Boolean {
@@ -115,7 +119,7 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
             controlling.value = null
             return false
         }
-        begin(Move(token, id))
+        begin(Move(token, id, id))
         return true
     }
 
@@ -130,21 +134,32 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
         _moving.value = m.to
         waiting?.cancel()
         waiting = scope.launch {
+            // A device that is there answers at once. One that doesn't, or goes away, isn't waited for.
+            launch { delay(ANSWER_MS); if (!m.answered) fail("offline") }
+            launch { link.others.first { all -> link.online.value && all.none { it.id == m.with } }; fail("offline") }
             delay(TIMEOUT_MS)
-            if (move === m) fail(null)
+            fail(null)
         }
     }
 
-    private fun end() { move = null; waiting?.cancel(); _moving.value = null }
+    private fun end() { move = null; _moving.value = null; waiting?.cancel() }
 
     private fun fail(why: String?) {
         val to = move?.to ?: return
         end()
         val where = if (to == HERE) "this device" else name(to)
-        _message.value = if (why == "offline") "That device is no longer connected" else "Couldn't play this on $where"
+        _message.value = if (why == "offline") "That device isn't available any more" else "Couldn't play this on $where"
     }
 
-    fun toggle() = command { if (it.state?.playing == true) "pause" else "resume" }
+    /** What the last tap asked for; the other device's answer takes a moment, and a second tap must undo the first. */
+    private var asked: Pair<Boolean, Long>? = null
+
+    fun toggle() = command { device ->
+        val now = System.nanoTime()
+        val playing = asked?.takeIf { now - it.second < 1_500_000_000 }?.first ?: (device.state?.playing == true)
+        asked = !playing to now
+        if (playing) "pause" else "resume"
+    }
     fun next() = command { "next" }
     fun previous() = command { "previous" }
     fun seek(ms: Long) { controlling.value?.let { link.send(it, LinkCommand("seek", position = ms)) } }
@@ -155,6 +170,7 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
         when (c.action) {
             "play" -> take(from, c)
             "give" -> give(from, c)
+            "loading" -> if (move?.token == c.token) move?.answered = true else giving[c.token]?.let { if (it != from) link.send(it, c) }
             "started" -> {
                 val m = move
                 if (m != null && m.token == c.token) {
@@ -195,6 +211,8 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
     private fun take(from: String, c: LinkCommand) {
         if (c.queue.isEmpty()) return
         val arrived = System.nanoTime()
+        move?.let { if (it.token == c.token) it.answered = true }
+        link.send(from, LinkCommand("loading", c.token))
         controlling.value = null
         player.pause()
         player.take(c) {
@@ -241,5 +259,6 @@ class RemoteControl(private val link: DeviceLink, private val player: LocalPlaye
         const val HERE = "here"
         /** Long enough for a PC to fetch a song it doesn't have yet. */
         private const val TIMEOUT_MS = 45_000L
+        private const val ANSWER_MS = 6_000L
     }
 }

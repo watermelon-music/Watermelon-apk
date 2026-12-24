@@ -77,6 +77,7 @@ internal fun DeviceSheet(viewModel: PlayerViewModel, onDismiss: () -> Unit) {
     val target by remote.target.collectAsStateWithLifecycle()
     val moving by remote.moving.collectAsStateWithLifecycle()
     val here by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { remote.check() }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,

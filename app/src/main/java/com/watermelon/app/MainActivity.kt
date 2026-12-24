@@ -340,6 +340,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // The user's other devices ("Play on"): connected while the app is open or playing.
+                    val playsElsewhere by remember(playerViewModel) {
+                        playerViewModel.shownDevice.map { it != null }.distinctUntilChanged()
+                    }.collectAsStateWithLifecycle(initialValue = false)
+                    LaunchedEffect(playerViewModel) {
+                        activity.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                            playerViewModel.setAppVisible(true)
+                            try { kotlinx.coroutines.awaitCancellation() } finally { playerViewModel.setAppVisible(false) }
+                        }
+                    }
+                    com.watermelon.feature.player.DeviceMessages(playerViewModel)
+
                     com.watermelon.app.ads.AdBreakHost(
                         activity = activity,
                         playerState = playerViewModel.uiState,
@@ -354,7 +366,7 @@ class MainActivity : ComponentActivity() {
                         Routes.LIBRARY
                     )
 
-                    val showMiniPlayer = showBottomNav && isSongActive && currentRoute != Routes.PLAYER
+                    val showMiniPlayer = showBottomNav && (isSongActive || playsElsewhere) && currentRoute != Routes.PLAYER
                     // Real drawn height of the bottom bar (incl. gesture area), measured rather than
                     // taken from Scaffold padding, so the floating mini-player sits exactly above it.
                     var bottomBarHeightPx by remember { mutableIntStateOf(0) }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
@@ -32,6 +33,15 @@ fun MiniPlayer(
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val devices by viewModel.remote.devices.collectAsStateWithLifecycle()
+    val elsewhere by viewModel.shownDevice.collectAsStateWithLifecycle()
+    var picking by remember { mutableStateOf(false) }
+    if (picking) DeviceSheet(viewModel) { picking = false }
+
+    elsewhere?.let { device ->
+        RemoteMiniPlayer(modifier, device, viewModel.remote) { picking = true }
+        return
+    }
 
     // Only render when there is a real loaded track. Title/artist alone can stick
     // around from a previously played song after stop/sign-out and would otherwise
@@ -47,7 +57,9 @@ fun MiniPlayer(
         onPrevious = viewModel::playPrevious,
         onTogglePlayPause = viewModel::togglePlayPause,
         onNext = viewModel::playNext,
-        onToggleFavorite = viewModel::toggleFavorite
+        onToggleFavorite = viewModel::toggleFavorite,
+        onDevices = { picking = true },
+        hasDevices = devices.isNotEmpty()
     )
 }
 
@@ -59,7 +71,12 @@ fun MiniPlayerContent(
     onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
-    onToggleFavorite: () -> Unit = {}
+    onToggleFavorite: () -> Unit = {},
+    onDevices: () -> Unit = {},
+    /** Another device is open now: the devices button lights up. */
+    hasDevices: Boolean = false,
+    /** The music plays on this other device. */
+    playingOn: String? = null
 ) {
     val maxWidth = adaptiveMaxContentWidth()
     val widthModifier = if (maxWidth == androidx.compose.ui.unit.Dp.Unspecified)
@@ -128,15 +145,15 @@ fun MiniPlayerContent(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = state.currentArtist,
+                        text = playingOn?.let { "Playing on $it" } ?: state.currentArtist,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (playingOn != null) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                if (state.isRadioStream || state.currentSongId.isNotBlank()) {
+                if (playingOn == null && (state.isRadioStream || state.currentSongId.isNotBlank())) {
                     IconButton(
                         onClick = onToggleFavorite,
                         modifier = Modifier.size(32.dp)
@@ -148,6 +165,14 @@ fun MiniPlayerContent(
                             tint = if (state.isFavorite) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                         )
                     }
+                }
+                IconButton(onClick = onDevices, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Devices,
+                        contentDescription = "Play on another device",
+                        modifier = Modifier.size(20.dp),
+                        tint = if (hasDevices || playingOn != null) WatermelonRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    )
                 }
                 IconButton(
                     onClick = onPrevious,

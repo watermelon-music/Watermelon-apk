@@ -1,6 +1,8 @@
 package com.watermelon.data.cloud
 
 import com.watermelon.data.BuildConfig
+import com.watermelon.data.devices.DeviceLink
+import com.watermelon.data.devices.ThisDevice
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.gotrue.auth
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,12 @@ class CloudClient @Inject constructor(
     private val http = base.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
     private val root = BuildConfig.CLOUD_API_URL.trimEnd('/')
     val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; coerceInputValues = true }
+
+    /** The live connection between this account's devices ("play on another device"). */
+    fun deviceLink(me: ThisDevice) = DeviceLink(http, root, me) { fresh ->
+        if (fresh) runCatching { supabase.auth.refreshCurrentSession() }
+        supabase.auth.currentSessionOrNull()?.accessToken
+    }
 
     suspend fun get(path: String): JsonElement = call("GET", path, null)
     suspend fun post(path: String, body: JsonElement): JsonElement = call("POST", path, body)

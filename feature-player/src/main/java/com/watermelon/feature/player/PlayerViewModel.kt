@@ -4,6 +4,11 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.watermelon.data.devices.LinkCommand
+import com.watermelon.data.devices.LinkState
+import com.watermelon.data.devices.LinkedDevice
+import com.watermelon.data.devices.LocalPlayer
+import com.watermelon.data.devices.RemoteControl
 import com.watermelon.domain.model.Song
 import com.watermelon.domain.autoplay.AutoplayEngine
 import com.watermelon.domain.autoplay.TransitionTracker
@@ -25,7 +30,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -97,7 +108,8 @@ class PlayerViewModel @Inject constructor(
     private val transitionTracker: TransitionTracker,
     private val commandDispatcher: PlaybackCommandDispatcher,
     private val authRepository: AuthRepository,
-    private val sessionStore: com.watermelon.data.session.PlaybackSessionStore
+    private val sessionStore: com.watermelon.data.session.PlaybackSessionStore,
+    cloud: com.watermelon.data.cloud.CloudClient
 ) : ViewModel() {
 
     /**
@@ -358,6 +370,8 @@ class PlayerViewModel @Inject constructor(
                         delay(500)
                         playCurrent(position, recovery = true)
                     }
+                    // Moved here from another device, which plays on: don't start a different song next to it.
+                    arriving != null -> fail("Couldn't play \"${currentSong.title}\".", position)
                     // This song genuinely can't be played: say so and move on.
                     hasNextInternal() -> {
                         _uiState.update { it.copy(errorMessage = "Couldn't play \"${currentSong.title}\". Skipping.") }
@@ -389,6 +403,116 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /** Music that is being moved here from another device; null once it plays, fails or something else is chosen. */
+    private class Arrival(val startAt: () -> Long)
+    private var arriving: Arrival? = null
+
+    /** This phone's player, as the user's other devices see and control it. */
+    private inner class ThisPhone : LocalPlayer {
+        private val audio = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        private val stream = android.media.AudioManager.STREAM_MUSIC
+
+        private fun isPlayingHere() = stage == Stage.Loaded && streamingRepository.isPlayRequested()
+
+        override fun state(): LinkState? {
+            val ui = _uiState.value
+            val radio = currentRadioStation
+            val song = internalQueue.getOrNull(currentIndex)
+            val link = when {
+                ui.isRadioStream && radio != null -> radio.toLink()
+                // An own audio file's name stays on this phone.
+                song == null || song.isOpenedFile -> return null
+                else -> song.toLink().copy(url = null, ms = ui.durationMs.takeIf { it > 0 } ?: song.durationMs)
+            }
+            return LinkState(
+                link, if (ui.isRadioStream || song == null) 0 else positionOf(song.id), isPlayingHere(),
+                audio.getStreamVolume(stream).toFloat() / audio.getStreamMaxVolume(stream).coerceAtLeast(1),
+                if (ui.isRadioStream) "radio" else "song", next = !ui.isRadioStream, previous = !ui.isRadioStream
+            )
+        }
+
+        override fun handover(): LinkCommand? {
+            currentRadioStation?.takeIf { _uiState.value.isRadioStream }?.let {
+                return LinkCommand("play", queue = listOf(it.toLink()), playing = isPlayingHere(), type = "radio")
+            }
+            val song = internalQueue.getOrNull(currentIndex) ?: return null
+            return queueCommand(internalQueue, currentIndex, positionOf(song.id))?.copy(playing = isPlayingHere())
+        }
+
+        override fun take(command: LinkCommand, startAt: () -> Long) {
+            if (command.type != "song") {
+                val s = command.queue[command.index.coerceIn(command.queue.indices)]
+                startRadio(
+                    com.watermelon.domain.model.RadioStation(s.id, s.title, s.url, s.url, null, s.cover, s.artist, null, null, null, 0, 0), Arrival { 0L }
+                )
+            } else {
+                finishCurrentSong()
+                _uiState.update { it.copy(playingFrom = null) }
+                pendingPlayingFrom = null
+                isShuffleOn = false
+                val songs = command.queue.map { Song(it.id, it.title, "", it.artist, null, null, it.ms, it.cover, it.url, null, null) }
+                internalQueue.clear()
+                internalQueue.addAll(songs)
+                originalQueue = songs
+                currentIndex = command.index.coerceIn(songs.indices)
+                playCurrent(command.position, arrival = Arrival(startAt))
+            }
+            if (!command.playing) this@PlayerViewModel.pause()
+        }
+
+        override fun taken(command: LinkCommand): Boolean? = when {
+            arriving == null -> false
+            stage is Stage.Failed -> false.also { arriving = null }
+            stage == Stage.Loaded && (streamingRepository.isPlaying() || !command.playing) -> true.also { arriving = null }
+            else -> null
+        }
+
+        override fun pause() = this@PlayerViewModel.pause()
+        override fun resume() = this@PlayerViewModel.resume()
+        override fun next() = playNext()
+        override fun previous() = playPrevious()
+        override fun seek(ms: Long) = seekTo(ms)
+        override fun volume(value: Float) {
+            runCatching { audio.setStreamVolume(stream, Math.round(value * audio.getStreamMaxVolume(stream)), 0) }
+        }
+    }
+
+    /** Up to 100 songs around number [at] (more is too big to send at once); null for an own audio file. */
+    private fun queueCommand(songs: List<Song>, at: Int, positionMs: Long): LinkCommand? {
+        val current = songs.getOrNull(at)?.takeIf { !it.isOpenedFile } ?: return null
+        val before = songs.take(at).filter { !it.isOpenedFile }.takeLast(20)
+        val after = songs.drop(at + 1).filter { !it.isOpenedFile }.take(99 - before.size)
+        return LinkCommand("play", queue = (before + current + after).map { it.toLink() }, index = before.size, position = positionMs)
+    }
+
+    private val deviceLink = cloud.deviceLink(thisDevice(context))
+
+    /** The user's other devices, and the one the music was moved to. */
+    val remote = RemoteControl(deviceLink, ThisPhone(), viewModelScope)
+
+    /** The device the mini-player shows: the controlled one, or one that plays while nothing is loaded here. */
+    val shownDevice: StateFlow<LinkedDevice?> = combine(
+        remote.target, remote.devices, _uiState.map { it.currentSongId.isBlank() && it.currentTitle.isBlank() }.distinctUntilChanged()
+    ) { target, all, nothingHere -> target ?: all.firstOrNull { it.state?.playing == true }.takeIf { nothingHere } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val appVisible = MutableStateFlow(false)
+    fun setAppVisible(visible: Boolean) { appVisible.value = visible }
+
+    /** Connected to the other devices while the app is open or playing; not all day in the background. */
+    private fun keepDevicesLinked() = viewModelScope.launch {
+        combine(authRepository.isAuthenticated(), appVisible, _uiState.map { it.isPlaying }) { signedIn, visible, playing -> signedIn to (visible || playing) }
+            .distinctUntilChanged()
+            .catch { Timber.w(it, "Device link") }
+            .collectLatest { (signedIn, inUse) ->
+                when {
+                    !signedIn -> { deviceLink.stop(); remote.reset() }
+                    inUse -> deviceLink.start(viewModelScope)
+                    else -> { delay(5 * 60_000L); deviceLink.stop() }
+                }
+            }
+    }
+
     private val nextCommand: () -> Unit = { playNext() }
     private val previousCommand: () -> Unit = { playPrevious() }
 
@@ -414,6 +538,7 @@ class PlayerViewModel @Inject constructor(
         // Always run the position updater while the ViewModel is alive; the loop
         // throttles itself when nothing is playing.
         startPositionUpdates()
+        keepDevicesLinked()
 
         authRepository.getCurrentUser()
             .onEach { user ->
@@ -524,6 +649,11 @@ class PlayerViewModel @Inject constructor(
      */
     fun playQueue(songs: List<Song>, startIndex: Int = 0, resume: Boolean = false) {
         if (songs.isEmpty()) return
+        // The music was moved to another device: what is chosen here plays there.
+        if (remote.playThere(startIndex.coerceIn(songs.indices).let { i -> queueCommand(songs, i, if (resume) resumePrefs.getLong(songs[i].id, 0L) else 0L) })) {
+            pendingPlayingFrom = null
+            return
+        }
         finishCurrentSong()
         _uiState.update { it.copy(playingFrom = pendingPlayingFrom) }
         pendingPlayingFrom = null
@@ -540,6 +670,12 @@ class PlayerViewModel @Inject constructor(
 
     /** Plays a live station. It replaces the queue: Next, Download etc. have no song to act on. */
     fun playRadio(station: com.watermelon.domain.model.RadioStation) {
+        if (remote.playThere(LinkCommand("play", queue = listOf(station.toLink()), type = "radio"))) return
+        startRadio(station)
+    }
+
+    private fun startRadio(station: com.watermelon.domain.model.RadioStation, arrival: Arrival? = null) {
+        arriving = arrival
         finishCurrentSong()
         pendingPlayingFrom = null
         internalQueue.clear()
@@ -667,7 +803,7 @@ class PlayerViewModel @Inject constructor(
                 val i = internalQueue.indexOfFirst { it.id == song.id && it.coverUrl.isNullOrBlank() }
                 if (i >= 0) internalQueue[i] = internalQueue[i].copy(coverUrl = cover)
             }
-            val startAtMs = startAt()
+            val startAtMs = arriving?.startAt?.invoke() ?: startAt()
             stage = Stage.Loaded
             _uiState.update { it.copy(artworkUrl = cover) }
             streamingRepository.play(
@@ -691,8 +827,9 @@ class PlayerViewModel @Inject constructor(
      * on after an error: it isn't a new play in the history, and errors keep counting so a song
      * that keeps failing is eventually skipped.
      */
-    private fun playCurrent(startAtMs: Long = 0L, recovery: Boolean = false) {
+    private fun playCurrent(startAtMs: Long = 0L, recovery: Boolean = false, arrival: Arrival? = null) {
         val song = internalQueue.getOrNull(currentIndex) ?: return
+        if (!recovery) arriving = arrival
         if (recovery) creditListening(1000L) else finishCurrentSong()
         startLoading(startAtMs)
         currentRadioStation = null
@@ -1137,6 +1274,7 @@ class PlayerViewModel @Inject constructor(
     fun clearPlayer() {
         listOf(playJob, recoveryJob, refillJob, lyricsJob, prefetchJob, insightsJob, sleepTimerJob).forEach { it?.cancel() }
         stage = Stage.Empty
+        arriving = null
         meter.stop()
         runCatching { streamingRepository.stop() }
         internalQueue.clear()
@@ -1165,6 +1303,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        deviceLink.stop()
         stopPositionUpdates()
         streamingRepository.removeListener(listener)
         // onQueueStateChanged belongs to PlaybackService, which outlives this screen. The commands

@@ -80,21 +80,16 @@ fun PremiumScreen(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            if (!ready) {
-                Waiting()
-                return@Column
-            }
-            if (isPremium) {
-                ActivePlan(expiresAt)
-                return@Column
-            }
-            Heading("Music without ads", "Premium removes every ad in the phone app. It works with this account on any phone.")
-            error?.let { Notice(it) }
-            pending?.let { order ->
-                PendingPayment(busy, onCheck = { viewModel.verifyPayment(order) }, onForget = viewModel::forgetOrder)
-                return@Column
+            // No early return here: leaving a Column halfway crashes Compose.
+            val order = pending
+            if (ready && !isPremium) {
+                Heading("Music without ads", "Premium removes every ad in the phone app. It works with this account on any phone.")
+                error?.let { Notice(it) }
             }
             when {
+                !ready -> Waiting()
+                isPremium -> ActivePlan(expiresAt)
+                order != null -> PendingPayment(busy, onCheck = { viewModel.verifyPayment(order) }, onForget = viewModel::forgetOrder)
                 plans == null -> Waiting()
                 chosen == null -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
                     Text("Prices can't be loaded right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)

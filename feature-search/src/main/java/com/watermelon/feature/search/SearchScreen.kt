@@ -512,7 +512,8 @@ private fun formatSubscriberCount(count: Long): String {
     return when {
         count >= 1_000_000 -> String.format("%.1fM subscribers", count / 1_000_000.0)
         count >= 1_000 -> String.format("%.1fK subscribers", count / 1_000.0)
-        else -> "$count subscribers"
+        count > 0 -> "$count subscribers"
+        else -> "" // hidden or not known
     }
 }
 

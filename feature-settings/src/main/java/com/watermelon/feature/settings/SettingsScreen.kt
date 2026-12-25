@@ -127,7 +127,7 @@ fun SettingsScreen(
             SettingsItem(
                 icon = Icons.Default.WorkspacePremium,
                 title = "Premium",
-                subtitle = if (plan != com.watermelon.domain.model.SubscriptionPlan.FREE) "Active" else "Coming soon",
+                subtitle = if (plan != com.watermelon.domain.model.SubscriptionPlan.FREE) "Active" else "Music without ads",
                 onClick = onNavigateToPremium
             )
             SettingsItem(

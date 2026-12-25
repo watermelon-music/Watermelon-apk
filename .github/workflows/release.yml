@@ -120,14 +120,14 @@ jobs:
       - name: Get Head Commit Message
         id: commit
         run: |
-          echo "message=$(git log -1 --pretty=%B | head -n 1)" >> $GITHUB_OUTPUT
+          echo "message=$(git log -1 --pretty=%s "$GITHUB_SHA")" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MSG: ${{ steps.commit.outputs.message }}
         run: |
           VERSION="${{ steps.bump.outputs.new_version }}"
-          MSG="${{ steps.commit.outputs.message }}"
           
           # Create tag locally and push
           git tag "v$VERSION"

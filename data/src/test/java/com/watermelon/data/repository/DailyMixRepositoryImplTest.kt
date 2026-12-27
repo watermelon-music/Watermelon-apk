@@ -11,7 +11,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,7 +32,7 @@ class DailyMixRepositoryImplTest {
     private lateinit var dir: File
     private val context: Context = mockk()
     private val playHistoryDao: PlayHistoryDao = mockk(relaxed = true)
-    private val skipDao: SkipDao = mockk()
+    private val tasteLog: com.watermelon.data.listening.TasteLog = mockk()
     private val catalog: MusicCatalogRepository = mockk()
 
     private fun play(id: String, artist: String, day: LocalDate, hour: Int) =
@@ -42,13 +41,13 @@ class DailyMixRepositoryImplTest {
     private fun song(id: String, artist: String) =
         Song(id, "Song $id", "", artist, null, null, 200_000L, null, "https://www.youtube.com/watch?v=$id", null, null)
 
-    private fun repo() = DailyMixRepositoryImpl(context, playHistoryDao, skipDao, catalog)
+    private fun repo() = DailyMixRepositoryImpl(context, playHistoryDao, tasteLog, catalog)
 
     @Before
     fun setUp() {
         dir = Files.createTempDirectory("dailymix").toFile()
         every { context.filesDir } returns dir
-        every { skipDao.getRecent() } returns flowOf(emptyList())
+        coEvery { tasteLog.skippedIds() } returns emptySet()
         coEvery { catalog.searchOnDevice(any()) } returns emptyList()
     }
 
@@ -76,7 +75,7 @@ class DailyMixRepositoryImplTest {
             play("a2", "DIVINE - Topic", y, 12),
             play("b1", "Karan Aujla", y, 13), play("b1", "Karan Aujla", y, 14)
         )
-        every { skipDao.getRecent() } returns flowOf(listOf(SkipEntity(songId = "d3", songTitle = "", songArtist = "")))
+        coEvery { tasteLog.skippedIds() } returns setOf("d3")
         coEvery { catalog.searchOnDevice("DIVINE songs") } returns listOf(song("a1", "DIVINE"), song("d2", "DIVINE"), song("d3", "DIVINE"))
         coEvery { catalog.searchOnDevice("Karan Aujla songs") } returns listOf(song("k2", "Karan Aujla"))
 

@@ -7,13 +7,12 @@ import com.watermelon.data.local.dao.SongScoreDao
 import com.watermelon.data.local.dao.TransitionDao
 import com.watermelon.data.local.dao.UserActionDao
 import com.watermelon.data.local.entity.PlayHistoryEntity
-import com.watermelon.data.local.entity.SkipEntity
-import com.watermelon.data.local.entity.TransitionEntity
 import com.watermelon.domain.autoplay.AutoplayEngine
 import com.watermelon.domain.autoplay.RecommendationEngine
 import com.watermelon.domain.autoplay.RecommendationScorer
 import com.watermelon.domain.autoplay.RecommendationWeights
 import com.watermelon.domain.autoplay.ScoredSong
+import com.watermelon.domain.autoplay.SuggestedSong
 import com.watermelon.domain.autoplay.TransitionTracker
 import com.watermelon.domain.model.Song
 import com.watermelon.domain.repository.DailyMixRepository
@@ -39,7 +38,9 @@ class AutoplayRepositoryImpl @Inject constructor(
     private val userActionDao: UserActionDao,
     private val recommendationEngine: RecommendationEngine,
     private val dailyMixRepository: DailyMixRepository,
-    private val trackInsights: com.watermelon.domain.repository.TrackInsightsRepository
+    private val trackInsights: com.watermelon.domain.repository.TrackInsightsRepository,
+    private val tasteLog: com.watermelon.data.listening.TasteLog,
+    private val playedTogether: PlayedTogether
 ) : AutoplayEngine, TransitionTracker, RecommendationScorer {
 
     companion object {
@@ -69,7 +70,7 @@ class AutoplayRepositoryImpl @Inject constructor(
         // Filter out anything already in the player queue or recently played
         val recentHistory = playHistoryDao.getRecent().firstOrNull() ?: emptyList()
         val recentIds = recentHistory.map { it.songId }.toSet()
-        val excludeSet = excludeIds + currentSong.id + recentIds
+        val excludeSet = excludeIds + currentSong.id + recentIds + tasteLog.skippedIds()
 
         // 1. YouTube's own "Up next" for this song (remixes/covers already filtered out),
         // 2. today's mix from yesterday's listening, 3. the search-based engine.
@@ -107,7 +108,7 @@ class AutoplayRepositoryImpl @Inject constructor(
         return null
     }
 
-    override suspend fun buildUpNext(currentSong: Song, excludeIds: Set<String>, count: Int): List<Song> {
+    override suspend fun buildUpNext(currentSong: Song, excludeIds: Set<String>, count: Int): List<SuggestedSong> {
         if (!isAutoplayEnabled() || count <= 0) return emptyList()
         fun Song.isMusic() = com.watermelon.domain.importer.MusicFilter.isMusic(title, durationMs)
         return kotlinx.coroutines.coroutineScope {
@@ -122,20 +123,13 @@ class AutoplayRepositoryImpl @Inject constructor(
                     runCatching { recommendationEngine.generateQueue(currentSong, excludeIds + currentSong.id, count = 30) }.getOrNull()
                 }.orEmpty()
             }
+            val together = async { playedTogether.with(currentSong) }
             val history = runCatching { playHistoryDao.getRecent().first() }.getOrDefault(emptyList())
-            val skips = runCatching { skipDao.getRecent().first() }.getOrDefault(emptyList())
             val liked = runCatching { userActionDao.getFavorites().first() }.getOrDefault(emptyList())
-            val transitions = runCatching { transitionDao.getFrom(currentSong.id) }.getOrDefault(emptyList())
 
             // Songs played in the last ~50 plays are left out so the queue stays fresh.
             val exclude = excludeIds + currentSong.id + history.take(30).map { it.songId }
-            val signals = UpNextRanker.Signals(
-                transitions = transitions.associate { it.toSongId to it.count },
-                likedIds = liked.map { it.songId }.toSet(),
-                artistPlays = history.groupingBy { UpNextRanker.artistKey(it.songArtist) }.eachCount(),
-                skippedIds = skips.map { it.songId }.toSet(),
-                artistSkips = skips.groupingBy { UpNextRanker.artistKey(it.songArtist) }.eachCount()
-            )
+            val signals = TasteSignals.of(currentSong.id, tasteLog.plays(), liked.map { it.songId }.toSet(), System.currentTimeMillis())
             val dailyMix = dailyMixRepository.dailyMix.value?.songs.orEmpty()
             UpNextRanker.rank(
                 current = currentSong,
@@ -144,8 +138,9 @@ class AutoplayRepositoryImpl @Inject constructor(
                 dailyMix = dailyMix.filter { it.isMusic() },
                 signals = signals,
                 exclude = exclude,
-                count = count
-            )
+                count = count,
+                playedTogether = together.await().filter { it.isMusic() }
+            ).map { SuggestedSong(it.song, it.reason) }
         }
     }
 
@@ -167,44 +162,12 @@ class AutoplayRepositoryImpl @Inject constructor(
         // Already handled by UserActionsRepository via recordRecentlyPlayed
     }
 
-    override suspend fun recordSkip(song: Song, context: String) {
-        skipDao.insert(
-            SkipEntity(
-                songId = song.id,
-                songTitle = song.title,
-                songArtist = song.artistName,
-                skippedAt = System.currentTimeMillis(),
-                context = context
-            )
-        )
-    }
-
-    override suspend fun recordTransition(fromSongId: String, toSongId: String) {
-        val existing = transitionDao.getTransition(fromSongId, toSongId)
-        if (existing != null) {
-            transitionDao.update(
-                existing.copy(
-                    count = existing.count + 1,
-                    lastTransitionAt = System.currentTimeMillis()
-                )
-            )
-        } else {
-            transitionDao.insert(
-                TransitionEntity(
-                    fromSongId = fromSongId,
-                    toSongId = toSongId,
-                    count = 1,
-                    lastTransitionAt = System.currentTimeMillis()
-                )
-            )
-        }
-    }
-
     override suspend fun clearAll() {
         playHistoryDao.clearAll()
         skipDao.clearAll()
         transitionDao.clearAll()
         songScoreDao.clearAll()
+        tasteLog.forget()
         cacheMutex.withLock { recommendationCache.clear() }
     }
 

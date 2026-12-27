@@ -2,7 +2,6 @@ package com.watermelon.data.repository
 
 import android.content.Context
 import com.watermelon.data.local.dao.PlayHistoryDao
-import com.watermelon.data.local.dao.SkipDao
 import com.watermelon.data.local.entity.PlayHistoryEntity
 import com.watermelon.domain.model.Song
 import com.watermelon.domain.repository.DailyMix
@@ -38,7 +37,7 @@ import javax.inject.Singleton
 class DailyMixRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val playHistoryDao: PlayHistoryDao,
-    private val skipDao: SkipDao,
+    private val tasteLog: com.watermelon.data.listening.TasteLog,
     private val catalogRepository: MusicCatalogRepository
 ) : DailyMixRepository {
 
@@ -95,7 +94,7 @@ class DailyMixRepositoryImpl @Inject constructor(
     }
 
     private suspend fun build(today: LocalDate, basedOn: LocalDate, plays: List<PlayHistoryEntity>): DailyMix {
-        val skipped = skipDao.getRecent().firstOrNull().orEmpty().map { it.songId }.toSet()
+        val skipped = tasteLog.skippedIds()
 
         // Group "DIVINE" and "DIVINE - Topic" together, but show the name as the user saw it.
         val displayName = plays.associate { cleanArtist(it.songArtist) to it.songArtist.substringBefore(" - Topic").trim() }

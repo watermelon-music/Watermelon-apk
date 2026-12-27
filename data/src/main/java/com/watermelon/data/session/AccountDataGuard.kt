@@ -42,6 +42,7 @@ class AccountDataGuard @Inject constructor(
     private val userActionDao: UserActionDao,
     private val playHistoryDao: PlayHistoryDao,
     private val listeningLog: com.watermelon.data.local.dao.ListeningLogDao,
+    private val tasteLog: com.watermelon.data.listening.TasteLog,
     // Providers: these repositories are created lazily, so the guard can be used by any of them.
     private val autoplayEngine: Provider<AutoplayEngine>,
     private val dailyMixRepository: Provider<DailyMixRepository>,
@@ -84,6 +85,7 @@ class AccountDataGuard @Inject constructor(
             runCatching { autoplayEngine.get().clearAll() }.onFailure { Timber.w(it, "Clearing play history failed") }
             runCatching { dailyMixRepository.get().clear() }
             runCatching { listeningLog.clearAll() }
+            tasteLog.reset()
             runCatching { playlistRepository.get().clearLocalData() }
             PER_ACCOUNT_PREFS.forEach { name ->
                 context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()

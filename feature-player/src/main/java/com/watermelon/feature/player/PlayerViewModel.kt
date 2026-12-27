@@ -189,6 +189,10 @@ class PlayerViewModel @Inject constructor(
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
 
+    /** songId → why autoplay added it to this queue. */
+    private val _reasons = MutableStateFlow<Map<String, String>>(emptyMap())
+    val reasons: StateFlow<Map<String, String>> = _reasons.asStateFlow()
+
     private val _sleepTimerRemainingSeconds = MutableStateFlow<Int?>(null)
     val sleepTimerRemainingSeconds: StateFlow<Int?> = _sleepTimerRemainingSeconds.asStateFlow()
 
@@ -659,6 +663,7 @@ class PlayerViewModel @Inject constructor(
         pendingPlayingFrom = null
         originalQueue = songs.toList()
         internalQueue.clear()
+        _reasons.value = emptyMap()
         internalQueue.addAll(songs)
         currentIndex = startIndex.coerceIn(0, internalQueue.size - 1)
         val startAtMs = if (resume) resumePrefs.getLong(internalQueue[currentIndex].id, 0L) else 0L
@@ -1084,19 +1089,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun playNextInternal() {
-        val previousSong = internalQueue.getOrNull(currentIndex)
         if (currentIndex < internalQueue.size - 1) {
             currentIndex++
             playCurrent()
         } else if (repeatMode == RepeatMode.ALL && internalQueue.isNotEmpty()) {
             currentIndex = 0
             playCurrent()
-        }
-        val nextSong = internalQueue.getOrNull(currentIndex)
-        if (previousSong != null && nextSong != null && previousSong.id != nextSong.id) {
-            viewModelScope.launch {
-                runCatching { transitionTracker.recordTransition(previousSong.id, nextSong.id) }
-            }
         }
     }
 
@@ -1126,12 +1124,14 @@ class PlayerViewModel @Inject constructor(
         attempt {
             val excludeIds = internalQueue.map { it.id }.toSet()
             // Ranked across all sources at once (takes a few seconds; the song keeps playing).
-            val batch = autoplayEngine.buildUpNext(currentSong, excludeIds, 10 - remaining).toMutableList()
+            val picks = autoplayEngine.buildUpNext(currentSong, excludeIds, 10 - remaining)
+            val batch = picks.map { it.song }.toMutableList()
             // Top up one by one only if the ranked pass came back short.
             repeat(10 - remaining - batch.size) {
                 autoplayEngine.findNextSong(currentSong, excludeIds + batch.map { it.id })?.let { batch.add(it) }
             }
             if (batch.isNotEmpty() && internalQueue.getOrNull(currentIndex)?.id == currentSong.id) {
+                _reasons.update { known -> known + picks.filter { it.reason.isNotBlank() }.associate { it.song.id to it.reason } }
                 appendToQueue(batch)
                 prefetchNextSongUrl()
             }

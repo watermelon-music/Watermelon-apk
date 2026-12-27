@@ -34,6 +34,7 @@ fun QueueScreen(
     val queue by viewModel.queue.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val currentId = uiState.currentSongId
+    val reasons by viewModel.reasons.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -114,6 +115,15 @@ fun QueueScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                reasons[song.id]?.let { reason ->
+                                    Text(
+                                        text = reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             if (isCurrent && uiState.isPlaying) {
                                 Icon(
